@@ -1,0 +1,176 @@
+/* ==========================================================================
+   Gaya RichTextEditor (Quill snow) dan RichTextView (hasil render)
+   Menyatu dengan UI aplikasi: sudut membulat, border halus, font mengikuti font utama.
+   ========================================================================== */
+
+/* ---------- Editor ---------- */
+.rt-editor {
+  --rt-min-height: 110px;
+  --rt-border: rgb(203 213 225);
+  --rt-bg: #ffffff;
+  --rt-text: rgb(15 23 42);
+  --rt-muted: rgb(100 116 139);
+  --rt-icon: rgb(71 85 105);
+  --rt-accent: #178c8c;
+  width: 100%;
+}
+
+.rt-editor.rt-dark {
+  --rt-border: rgb(51 65 85);
+  --rt-bg: rgb(15 23 42);
+  --rt-text: #ffffff;
+  --rt-muted: rgb(148 163 184);
+  --rt-icon: rgb(203 213 225);
+}
+
+/* Toolbar */
+.rt-editor .ql-toolbar.ql-snow {
+  border: 1px solid var(--rt-border);
+  border-bottom: 0;
+  border-radius: 0.75rem 0.75rem 0 0;
+  background: var(--rt-bg);
+  padding: 4px 6px;
+  font-family: inherit;
+}
+
+.rt-editor .ql-toolbar.ql-snow .ql-formats {
+  margin-right: 10px;
+}
+
+.rt-editor .ql-toolbar.ql-snow button {
+  width: 32px;
+  height: 32px;
+  padding: 4px;
+  border-radius: 0.5rem;
+}
+
+.rt-editor .ql-snow .ql-stroke {
+  stroke: var(--rt-icon);
+}
+
+.rt-editor .ql-snow .ql-fill {
+  fill: var(--rt-icon);
+}
+
+.rt-editor .ql-snow.ql-toolbar button:hover .ql-stroke,
+.rt-editor .ql-snow.ql-toolbar button.ql-active .ql-stroke {
+  stroke: var(--rt-accent);
+}
+
+.rt-editor .ql-snow.ql-toolbar button:hover .ql-fill,
+.rt-editor .ql-snow.ql-toolbar button.ql-active .ql-fill {
+  fill: var(--rt-accent);
+}
+
+.rt-editor .ql-snow.ql-toolbar button:hover,
+.rt-editor .ql-snow.ql-toolbar button.ql-active {
+  color: var(--rt-accent);
+}
+
+/* Area ketik */
+.rt-editor .ql-container.ql-snow {
+  border: 1px solid var(--rt-border);
+  border-radius: 0 0 0.75rem 0.75rem;
+  background: var(--rt-bg);
+  font-family: inherit;
+  font-size: 0.875rem;
+}
+
+.rt-editor .ql-editor {
+  min-height: var(--rt-min-height);
+  padding: 10px 14px;
+  font-family: inherit;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--rt-text);
+  overflow-wrap: anywhere;
+}
+
+.rt-editor .ql-editor.ql-blank::before {
+  left: 14px;
+  right: 14px;
+  color: var(--rt-muted);
+  font-style: normal;
+}
+
+/* Fokus: border dan toolbar ikut menyala */
+.rt-editor:focus-within .ql-toolbar.ql-snow,
+.rt-editor:focus-within .ql-container.ql-snow {
+  border-color: var(--rt-accent);
+}
+
+/* ---------- Hasil render (pratinjau, cetak, tabel) ---------- */
+.rt-content {
+  font-family: inherit;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.rt-content p {
+  margin: 0 0 0.35em;
+  white-space: pre-wrap;
+}
+
+.rt-content p:last-child {
+  margin-bottom: 0;
+}
+
+.rt-content strong {
+  font-weight: 700;
+}
+
+.rt-content em {
+  font-style: italic;
+}
+
+.rt-content u {
+  text-decoration: underline;
+}
+
+.rt-content s {
+  text-decoration: line-through;
+}
+
+/* Tailwind (preflight) menghapus gaya daftar, jadi dikembalikan secara eksplisit */
+.rt-content ul,
+.rt-content ol {
+  margin: 0 0 0.35em;
+  padding-left: 1.5em;
+}
+
+.rt-content ul {
+  list-style: disc outside;
+}
+
+.rt-content ol {
+  list-style: decimal outside;
+}
+
+.rt-content ul:last-child,
+.rt-content ol:last-child {
+  margin-bottom: 0;
+}
+
+.rt-content li {
+  margin: 0;
+  padding-left: 0.1em;
+}
+
+/* Rata teks dari Quill */
+.rt-content .ql-align-center {
+  text-align: center;
+}
+
+.rt-content .ql-align-right {
+  text-align: right;
+}
+
+.rt-content .ql-align-justify {
+  text-align: justify;
+}
+
+/* Daftar yang rata tengah/kanan: penanda ikut berada di dalam kotak teks */
+.rt-content li.ql-align-center,
+.rt-content li.ql-align-right {
+  list-style-position: inside;
+}
