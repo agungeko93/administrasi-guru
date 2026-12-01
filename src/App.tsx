@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { RichTextEditor, RichTextView, richToPlain, isRichEmpty } from './RichTextEditor';
 import {
   LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen,
   Target, FileSearch, GitCommitHorizontal, CalendarRange, CalendarDays,
@@ -1014,7 +1015,7 @@ const schoolShortName = (t: { namaSekolah?: string }): string =>
     ? APP_CONFIG.schoolDefault.namaSekolahSingkat
     : t.namaSekolah;
 
-const hasText = (v?: string): boolean => !!(v && v.trim());
+const hasText = (v?: string): boolean => !!v && !isRichEmpty(v); // juga menangani isi HTML dari editor teks berformat
 
 // Butir WAJIB menurut kerangka (hlm. 38-39 panduan); butir lain bersifat opsional.
 const planChecklist = (m: TeachingModule): { key: string; label: string; ok: boolean }[] => [
@@ -1177,10 +1178,10 @@ const nextKodeTp = (tps: LearningObjective[], subjectId: string, tingkat: 'X' | 
 const buildTpDraft = (rows: CPAnalysis[]): string => {
   if (!rows.length) return '';
   const komp = rows
-    .map((r) => lowerFirst((r.kompetensi || '').trim()).replace(/[.\s]+$/, ''))
+    .map((r) => lowerFirst(richToPlain(r.kompetensi || '', { oneLine: true })).replace(/[.\s]+$/, ''))
     .filter(Boolean)
     .join(' serta ');
-  const materi = Array.from(new Set(rows.map((r) => (r.lingkupMateri || '').trim()).filter(Boolean))).join('; ');
+  const materi = Array.from(new Set(rows.map((r) => richToPlain(r.lingkupMateri || '', { oneLine: true })).filter(Boolean))).join('; ');
   return `Peserta didik mampu ${komp}${materi ? ` pada materi ${materi}` : ''}.`;
 };
 
@@ -1196,9 +1197,9 @@ const syncAtpWithTp = (atp: ATPItem, tp: LearningObjective, analyses: CPAnalysis
     kodeTp: tp.kodeTp,
     tujuanPembelajaran: tp.rumusan,
     analysisId: src[0]?.id || '',
-    kompetensi: src.length ? src.map((a) => a.kompetensi).join('; ') : atp.kompetensi,
+    kompetensi: src.length ? src.map((a) => richToPlain(a.kompetensi, { oneLine: true })).join('; ') : atp.kompetensi,
     lingkupMateri: src.length
-      ? Array.from(new Set(src.map((a) => a.lingkupMateri))).join('; ')
+      ? Array.from(new Set(src.map((a) => richToPlain(a.lingkupMateri, { oneLine: true })))).join('; ')
       : atp.lingkupMateri,
   };
 };
@@ -5313,14 +5314,16 @@ const AlurStepper: React.FC<{
 
 // --- 6b. ANALISIS CP: uraikan CP menjadi pasangan kompetensi × lingkup materi ---
 interface DraftRow {
-  kompetensi: string;
+  rid: string; // id tetap per baris: editor teks berformat tidak ikut termuat ulang saat baris lain dihapus
+  kompetensi: string; // HTML dari editor teks berformat (atau teks biasa lama)
   kko: string;
-  lingkupMateri: string;
+  lingkupMateri: string; // HTML dari editor teks berformat (atau teks biasa lama)
   bukti: string;
   praktik: string;
   k3: string;
+  showDetail: boolean;
 }
-const emptyDraftRow = (): DraftRow => ({ kompetensi: '', kko: '', lingkupMateri: '', bukti: '', praktik: '', k3: '' });
+const emptyDraftRow = (): DraftRow => ({ rid: uid('row'), kompetensi: '', kko: '', lingkupMateri: '', bukti: '', praktik: '', k3: '', showDetail: false });
 
 const KKO_SUGGESTIONS = [
   'Menerapkan', 'Memeriksa', 'Mengukur', 'Menyetel', 'Mendiagnosis', 'Memperbaiki', 'Merawat',
@@ -5371,12 +5374,12 @@ const CPAnalysisView: React.FC<{
       setFormError('Pilih Capaian Pembelajaran (CP) yang akan dianalisis.');
       return;
     }
-    const filled = rows.filter((r) => r.kompetensi.trim() || r.lingkupMateri.trim());
+    const filled = rows.filter((r) => !isRichEmpty(r.kompetensi) || !isRichEmpty(r.lingkupMateri));
     if (!filled.length) {
       setFormError('Isi minimal satu baris: kompetensi dan lingkup materi.');
       return;
     }
-    if (filled.some((r) => !r.kompetensi.trim() || !r.lingkupMateri.trim())) {
+    if (filled.some((r) => isRichEmpty(r.kompetensi) || isRichEmpty(r.lingkupMateri))) {
       setFormError('Setiap baris harus memiliki Kompetensi dan Lingkup Materi, atau kosongkan barisnya.');
       return;
     }
@@ -5407,6 +5410,8 @@ const CPAnalysisView: React.FC<{
     setCpId(a.cpId);
     setRows([
       {
+        rid: uid('row'),
+        showDetail: !isRichEmpty(a.buktiKetercapaian) || !isRichEmpty(a.kebutuhanPraktik) || !isRichEmpty(a.aspekK3),
         kompetensi: a.kompetensi,
         kko: a.kataKerjaOperasional || '',
         lingkupMateri: a.lingkupMateri,
@@ -5446,13 +5451,21 @@ const CPAnalysisView: React.FC<{
             return (
               <tr key={a.id} className="align-top">
                 <td className="p-3 text-slate-500">{idx + 1}</td>
-                <td className="p-3 min-w-[200px]">{a.kompetensi}</td>
+                <td className="p-3 min-w-[200px]"><RichTextView value={a.kompetensi} /></td>
                 <td className="p-3 min-w-[120px] text-xs">{a.kataKerjaOperasional || <span className="text-slate-400">-</span>}</td>
-                <td className="p-3 min-w-[180px]">{a.lingkupMateri}</td>
-                <td className="p-3 min-w-[160px] text-xs">{a.buktiKetercapaian || <span className="text-slate-400">-</span>}</td>
+                <td className="p-3 min-w-[180px]"><RichTextView value={a.lingkupMateri} /></td>
                 <td className="p-3 min-w-[160px] text-xs">
-                  <p><strong>Alat:</strong> {a.kebutuhanPraktik || '-'}</p>
-                  <p className="text-amber-600"><strong>K3:</strong> {a.aspekK3 || '-'}</p>
+                  <RichTextView value={a.buktiKetercapaian || ''} empty={<span className="text-slate-400">-</span>} />
+                </td>
+                <td className="p-3 min-w-[160px] text-xs">
+                  <div>
+                    <p className="font-bold">Alat:</p>
+                    <RichTextView value={a.kebutuhanPraktik || ''} empty={<span>-</span>} />
+                  </div>
+                  <div className="text-amber-600 mt-1">
+                    <p className="font-bold">K3:</p>
+                    <RichTextView value={a.aspekK3 || ''} empty={<span>-</span>} />
+                  </div>
                 </td>
                 <td className="p-3 min-w-[110px] text-xs">
                   {linked.length ? (
@@ -5546,13 +5559,13 @@ const CPAnalysisView: React.FC<{
 
           <div className="space-y-3">
             {rows.map((r, i) => (
-              <div key={i} className={`p-3.5 rounded-xl border space-y-3 ${dark ? 'border-slate-700' : 'border-slate-200'}`}>
+              <div key={r.rid} className={`p-3.5 rounded-xl border space-y-3 ${dark ? 'border-slate-700' : 'border-slate-200'}`}>
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-500">Baris {i + 1}</span>
                   {!editingId && rows.length > 1 && (
                     <button
                       type="button"
-                      onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}
+                      onClick={() => setRows((prev) => prev.filter((x) => x.rid !== r.rid))}
                       className="text-xs text-rose-600 font-semibold flex items-center gap-1 min-h-[32px]"
                     >
                       <Trash2 size={13} /> Hapus baris
@@ -5561,26 +5574,76 @@ const CPAnalysisView: React.FC<{
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div className="md:col-span-1">
-                    <label className="block text-[11px] font-semibold mb-1">Kompetensi (kemampuan yang diminta CP) *</label>
-                    <input className={inputCls} value={r.kompetensi} onChange={(e) => updateRow(i, { kompetensi: e.target.value })} placeholder="mis. Mendiagnosis gangguan mekanisme katup" />
+                    <span className="block text-[11px] font-semibold mb-1">Kompetensi (kemampuan yang diminta CP) *</span>
+                    <RichTextEditor
+                      ariaLabel={`Kompetensi baris ${i + 1}`}
+                      dark={dark}
+                      minHeight={110}
+                      value={r.kompetensi}
+                      onChange={(html) => updateRow(i, { kompetensi: html })}
+                      placeholder="mis. Mendiagnosis gangguan mekanisme katup"
+                    />
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold mb-1">Kata Kerja Operasional (KKO)</label>
                     <input className={inputCls} list="kko-suggestions" value={r.kko} onChange={(e) => updateRow(i, { kko: e.target.value })} placeholder="mis. Mendiagnosis" />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold mb-1">Lingkup Materi (konten/konsep) *</label>
-                    <input className={inputCls} value={r.lingkupMateri} onChange={(e) => updateRow(i, { lingkupMateri: e.target.value })} placeholder="mis. Celah katup, kompresi silinder" />
+                    <span className="block text-[11px] font-semibold mb-1">Lingkup Materi (konten/konsep) *</span>
+                    <RichTextEditor
+                      ariaLabel={`Lingkup materi baris ${i + 1}`}
+                      dark={dark}
+                      minHeight={110}
+                      value={r.lingkupMateri}
+                      onChange={(html) => updateRow(i, { lingkupMateri: html })}
+                      placeholder="mis. Celah katup, kompresi silinder"
+                    />
                   </div>
                 </div>
-                <details open={!!(r.bukti || r.praktik || r.k3)}>
+                <details
+                  open={r.showDetail}
+                  onToggle={(e) => {
+                    const isOpen = (e.currentTarget as HTMLDetailsElement).open;
+                    if (isOpen !== r.showDetail) updateRow(i, { showDetail: isOpen });
+                  }}
+                >
                   <summary className="text-xs font-semibold text-[#178C8C] cursor-pointer select-none min-h-[32px] flex items-center">
                     Detail tambahan (opsional): bukti ketercapaian, alat praktik, K3LH
                   </summary>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2">
-                    <input className={inputCls} value={r.bukti} onChange={(e) => updateRow(i, { bukti: e.target.value })} placeholder="Indikator / bukti ketercapaian" />
-                    <input className={inputCls} value={r.praktik} onChange={(e) => updateRow(i, { praktik: e.target.value })} placeholder="Unit / alat praktik bengkel" />
-                    <input className={inputCls} value={r.k3} onChange={(e) => updateRow(i, { k3: e.target.value })} placeholder="Aspek keselamatan kerja (K3LH)" />
+                    <div>
+                      <span className="block text-[11px] font-semibold mb-1">Bukti ketercapaian</span>
+                      <RichTextEditor
+                        ariaLabel={`Bukti ketercapaian baris ${i + 1}`}
+                        dark={dark}
+                        minHeight={110}
+                        value={r.bukti}
+                        onChange={(html) => updateRow(i, { bukti: html })}
+                        placeholder="Indikator / bukti ketercapaian"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[11px] font-semibold mb-1">Unit / alat praktik</span>
+                      <RichTextEditor
+                        ariaLabel={`Unit atau alat praktik baris ${i + 1}`}
+                        dark={dark}
+                        minHeight={110}
+                        value={r.praktik}
+                        onChange={(html) => updateRow(i, { praktik: html })}
+                        placeholder="Unit / alat praktik bengkel"
+                      />
+                    </div>
+                    <div>
+                      <span className="block text-[11px] font-semibold mb-1">Aspek K3LH</span>
+                      <RichTextEditor
+                        ariaLabel={`Aspek K3LH baris ${i + 1}`}
+                        dark={dark}
+                        minHeight={110}
+                        value={r.k3}
+                        onChange={(html) => updateRow(i, { k3: html })}
+                        placeholder="Aspek keselamatan kerja (K3LH)"
+                      />
+                    </div>
                   </div>
                 </details>
               </div>
@@ -5842,8 +5905,8 @@ const TPView: React.FC<{
               .map((a) => (
                 <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
                   <div className="min-w-0 text-xs">
-                    <p className="font-semibold">{a.kompetensi}</p>
-                    <p className="text-slate-500">{a.lingkupMateri}</p>
+                    <p className="font-semibold">{richToPlain(a.kompetensi, { oneLine: true })}</p>
+                    <p className="text-slate-500">{richToPlain(a.lingkupMateri, { oneLine: true })}</p>
                   </div>
                   <button
                     type="button"
@@ -5899,8 +5962,8 @@ const TPView: React.FC<{
                   >
                     <input type="checkbox" className="mt-0.5 w-4 h-4" checked={selectedIds.includes(a.id)} onChange={() => toggleAnalysis(a.id)} />
                     <span className="min-w-0">
-                      <span className="block font-semibold">{a.kompetensi}</span>
-                      <span className="block text-slate-500">{a.lingkupMateri}</span>
+                      <span className="block font-semibold">{richToPlain(a.kompetensi, { oneLine: true })}</span>
+                      <span className="block text-slate-500">{richToPlain(a.lingkupMateri, { oneLine: true })}</span>
                       <span className={`inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${n ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                         {n ? `${n} TP` : 'Belum ada TP'}
                       </span>
@@ -5983,7 +6046,7 @@ const TPView: React.FC<{
                   <p className="text-sm font-medium">{tp.rumusan}</p>
                   {linked.length > 0 && (
                     <p className="text-[11px] text-slate-500">
-                      Dasar analisis: {linked.map((a) => a.kompetensi).join(' • ')}
+                      Dasar analisis: {linked.map((a) => richToPlain(a.kompetensi, { oneLine: true })).join(' • ')}
                     </p>
                   )}
                   {tp.konteks && <p className="text-[11px] text-slate-500">Konteks: {tp.konteks}</p>}
@@ -6085,8 +6148,8 @@ const ATPView: React.FC<{
       elemen: tp.elemen,
       kodeTp: tp.kodeTp,
       tujuanPembelajaran: tp.rumusan,
-      kompetensi: src.map((a) => a.kompetensi).join('; '),
-      lingkupMateri: Array.from(new Set(src.map((a) => a.lingkupMateri))).join('; '),
+      kompetensi: src.map((a) => richToPlain(a.kompetensi, { oneLine: true })).join('; '),
+      lingkupMateri: Array.from(new Set(src.map((a) => richToPlain(a.lingkupMateri, { oneLine: true })))).join('; '),
       urutan: 0, // diberi nomor urut final oleh penyimpan data
       alokasiJp: jp,
       keterangan: '',
@@ -6891,11 +6954,11 @@ const PlanPrint: React.FC<{ m: TeachingModule; subject?: Subject; teacher: Teach
     {
       title: 'Pengalaman Belajar',
       rows: [
-        { label: `Awal${prinsipText(m.awalPrinsip)}`, value: m.awalKegiatan, show: hasText(m.awalKegiatan) },
-        { label: `Inti: Memahami${prinsipText(m.memahamiPrinsip)}`, value: m.memahamiKegiatan || '-', show: true },
-        { label: `Inti: Mengaplikasi${prinsipText(m.mengaplikasiPrinsip)}`, value: m.mengaplikasiKegiatan || '-', show: true },
-        { label: `Inti: Merefleksi${prinsipText(m.merefleksiPrinsip)}`, value: m.merefleksiKegiatan || '-', show: true },
-        { label: `Penutup${prinsipText(m.penutupPrinsip)}`, value: m.penutupKegiatan, show: hasText(m.penutupKegiatan) },
+        { label: `Awal${prinsipText(m.awalPrinsip)}`, value: <RichTextView value={m.awalKegiatan} />, show: hasText(m.awalKegiatan) },
+        { label: `Inti: Memahami${prinsipText(m.memahamiPrinsip)}`, value: <RichTextView value={m.memahamiKegiatan} empty="-" />, show: true },
+        { label: `Inti: Mengaplikasi${prinsipText(m.mengaplikasiPrinsip)}`, value: <RichTextView value={m.mengaplikasiKegiatan} empty="-" />, show: true },
+        { label: `Inti: Merefleksi${prinsipText(m.merefleksiPrinsip)}`, value: <RichTextView value={m.merefleksiKegiatan} empty="-" />, show: true },
+        { label: `Penutup${prinsipText(m.penutupPrinsip)}`, value: <RichTextView value={m.penutupKegiatan} />, show: hasText(m.penutupKegiatan) },
       ],
     },
     {
@@ -7287,30 +7350,30 @@ const TeachingModuleView: React.FC<{
           <div>
             <p className="text-xs font-bold mb-1">Awal <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 ml-1">Opsional</span></p>
             <PrinsipChips dark={dark} value={editing.awalPrinsip} onChange={(v) => set({ awalPrinsip: v })} />
-            <textarea aria-label="Kegiatan awal" className={ta(editing.awalKegiatan)} value={editing.awalKegiatan} onChange={(e) => set({ awalKegiatan: e.target.value })} placeholder="Orientasi yang bermakna, apersepsi kontekstual, motivasi yang menggembirakan (termasuk pertanyaan pemantik, safety briefing, dan APD)." />
+            <RichTextEditor ariaLabel="Kegiatan awal" dark={dark} minHeight={110} value={editing.awalKegiatan} onChange={(html) => set({ awalKegiatan: html })} placeholder="Orientasi yang bermakna, apersepsi kontekstual, motivasi yang menggembirakan (termasuk pertanyaan pemantik, safety briefing, dan APD)." />
           </div>
           <div className="space-y-4 p-3.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700">
             <p className="text-xs font-bold">Inti <span className="font-normal text-slate-500">(tidak harus selesai dalam satu pertemuan)</span></p>
             <div>
               <p className="text-xs font-semibold mb-1">Memahami <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 ml-1">Wajib</span></p>
               <PrinsipChips dark={dark} value={editing.memahamiPrinsip} onChange={(v) => set({ memahamiPrinsip: v })} />
-              <textarea aria-label="Kegiatan memahami" className={`${ta(editing.memahamiKegiatan)} min-h-[110px]`} value={editing.memahamiKegiatan} onChange={(e) => set({ memahamiKegiatan: e.target.value })} placeholder="Kegiatan agar peserta didik aktif mengonstruksi pengetahuan (esensial, aplikatif, nilai dan karakter) dari berbagai sumber dan konteks." />
+              <RichTextEditor ariaLabel="Kegiatan memahami" dark={dark} minHeight={110} value={editing.memahamiKegiatan} onChange={(html) => set({ memahamiKegiatan: html })} placeholder="Kegiatan agar peserta didik aktif mengonstruksi pengetahuan (esensial, aplikatif, nilai dan karakter) dari berbagai sumber dan konteks." />
             </div>
             <div>
               <p className="text-xs font-semibold mb-1">Mengaplikasi <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 ml-1">Wajib</span></p>
               <PrinsipChips dark={dark} value={editing.mengaplikasiPrinsip} onChange={(v) => set({ mengaplikasiPrinsip: v })} />
-              <textarea aria-label="Kegiatan mengaplikasi" className={`${ta(editing.mengaplikasiKegiatan)} min-h-[110px]`} value={editing.mengaplikasiKegiatan} onChange={(e) => set({ mengaplikasiKegiatan: e.target.value })} placeholder="Kegiatan mengaplikasi pemahaman secara kontekstual atau kehidupan nyata (praktik bengkel, proyek, kerja sama tim)." />
+              <RichTextEditor ariaLabel="Kegiatan mengaplikasi" dark={dark} minHeight={110} value={editing.mengaplikasiKegiatan} onChange={(html) => set({ mengaplikasiKegiatan: html })} placeholder="Kegiatan mengaplikasi pemahaman secara kontekstual atau kehidupan nyata (praktik bengkel, proyek, kerja sama tim)." />
             </div>
             <div>
               <p className="text-xs font-semibold mb-1">Merefleksi <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 ml-1">Wajib</span></p>
               <PrinsipChips dark={dark} value={editing.merefleksiPrinsip} onChange={(v) => set({ merefleksiPrinsip: v })} />
-              <textarea aria-label="Kegiatan merefleksi" className={`${ta(editing.merefleksiKegiatan)} min-h-[110px]`} value={editing.merefleksiKegiatan} onChange={(e) => set({ merefleksiKegiatan: e.target.value })} placeholder="Kegiatan mengevaluasi dan memaknai proses dan hasil praktik, menentukan tindak lanjut, serta mengelola proses belajar secara mandiri (regulasi diri)." />
+              <RichTextEditor ariaLabel="Kegiatan merefleksi" dark={dark} minHeight={110} value={editing.merefleksiKegiatan} onChange={(html) => set({ merefleksiKegiatan: html })} placeholder="Kegiatan mengevaluasi dan memaknai proses dan hasil praktik, menentukan tindak lanjut, serta mengelola proses belajar secara mandiri (regulasi diri)." />
             </div>
           </div>
           <div>
             <p className="text-xs font-bold mb-1">Penutup <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 ml-1">Opsional</span></p>
             <PrinsipChips dark={dark} value={editing.penutupPrinsip} onChange={(v) => set({ penutupPrinsip: v })} />
-            <textarea aria-label="Kegiatan penutup" className={ta(editing.penutupKegiatan)} value={editing.penutupKegiatan} onChange={(e) => set({ penutupKegiatan: e.target.value })} placeholder="Umpan balik konstruktif, menyimpulkan pembelajaran, merencanakan pembelajaran berikutnya bersama peserta didik (termasuk penerapan 5R)." />
+            <RichTextEditor ariaLabel="Kegiatan penutup" dark={dark} minHeight={110} value={editing.penutupKegiatan} onChange={(html) => set({ penutupKegiatan: html })} placeholder="Umpan balik konstruktif, menyimpulkan pembelajaran, merencanakan pembelajaran berikutnya bersama peserta didik (termasuk penerapan 5R)." />
           </div>
         </PlanSection>
 
