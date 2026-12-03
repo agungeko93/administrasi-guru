@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { RichTextEditor, RichTextView, richToPlain, isRichEmpty } from './RichTextEditor';
+import './print.css';
 import {
   LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen,
   Target, FileSearch, GitCommitHorizontal, CalendarRange, CalendarDays,
@@ -419,7 +420,34 @@ interface WorkspaceDatabase {
 const uid = (prefix = 'id') =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
-const todayISO = () => new Date().toISOString().split('T')[0];
+// Tanggal kalender (YYYY-MM-DD) menurut zona waktu aplikasi (Asia/Jakarta), BUKAN UTC.
+// toISOString() memakai UTC sehingga pukul 00.00-06.59 WIB akan menghasilkan tanggal kemarin.
+// Timestamp teknis (lastUpdated, sinkronisasi) tetap memakai ISO 8601 UTC.
+const calendarDateISO = (d: Date = new Date()): string => {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: APP_CONFIG.timezone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(d);
+    const get = (t: string) => parts.find((x) => x.type === t)?.value || '';
+    const y = get('year');
+    const m = get('month');
+    const day = get('day');
+    if (y && m && day) return `${y}-${m}-${day}`;
+  } catch {
+    // Intl/zona waktu tidak tersedia: pakai tanggal lokal perangkat
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+const todayISO = () => calendarDateISO();
+const currentMonthISO = () => todayISO().substring(0, 7);
+const formatTanggalID = (d: Date = new Date()): string =>
+  d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: APP_CONFIG.timezone });
+const formatJamID = (d: Date = new Date()): string =>
+  d.toLocaleTimeString('id-ID', { timeZone: APP_CONFIG.timezone });
 
 const DEFAULT_SETTINGS: AppSettings = {
   appsScriptUrl: APP_CONFIG.defaultAppsScriptUrl,
@@ -1150,6 +1178,184 @@ const normalizeWorkspace = (raw: any): WorkspaceDatabase | null => {
     if (!Array.isArray(merged[k])) merged[k] = [];
   });
   return migrateTeachingModules(migrateLearningObjectives(merged)) as WorkspaceDatabase;
+};
+
+// ---- Pemuatan data lokal yang aman ---------------------------------------------
+// Data lokal yang rusak TIDAK boleh diam-diam diganti database kosong lalu ditimpa ke storage.
+// Salinan mentahnya diamankan lebih dulu di kunci cadangan agar masih dapat diunduh/diselamatkan.
+const CORRUPT_BACKUP_KEY = 'mototeach_workspace_v1_data_corrupt_backup';
+const LOCAL_QUOTA_ESTIMATE_CHARS = 5000000; // perkiraan kuota localStorage per situs (±5 juta karakter)
+const CLOUD_PAYLOAD_LIMIT_CHARS = 4000000; // batas kiriman server (MAX_PAYLOAD_CHARS di Apps Script)
+
+interface LocalLoadResult {
+  db: WorkspaceDatabase;
+  recovered: boolean; // true bila data lokal ada tetapi tidak dapat dibaca
+  backedUp: boolean; // true bila salinan mentah berhasil diamankan
+}
+
+const loadLocalDatabase = (): LocalLoadResult => {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(APP_CONFIG.storageKey);
+  } catch {
+    return { db: createEmptyDatabase(), recovered: false, backedUp: false };
+  }
+  if (!raw) return { db: createEmptyDatabase(), recovered: false, backedUp: false };
+  try {
+    const norm = normalizeWorkspace(JSON.parse(raw));
+    if (norm) return { db: norm, recovered: false, backedUp: false };
+  } catch {
+    // JSON rusak: ditangani di bawah
+  }
+  let backedUp = false;
+  try {
+    localStorage.setItem(CORRUPT_BACKUP_KEY, raw);
+    backedUp = true;
+  } catch {
+    backedUp = false;
+  }
+  return { db: createEmptyDatabase(), recovered: true, backedUp };
+};
+
+const downloadTextFile = (content: string, filename: string, mime = 'text/plain'): boolean => {
+  try {
+    const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+// Memperkecil foto profil agar tidak membebani localStorage dan batas kiriman ke cloud.
+const resizeImageToDataUrl = (file: File, maxSide = 256, quality = 0.85): Promise<string> =>
+  new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) {
+      reject(new Error('File yang dipilih bukan gambar. Gunakan JPG atau PNG.'));
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * scale));
+        const h = Math.max(1, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Peramban tidak mendukung pemrosesan gambar.');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } catch (e) {
+        reject(e instanceof Error ? e : new Error('Gambar tidak dapat diproses.'));
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Gambar tidak dapat dibaca. Gunakan file JPG atau PNG yang valid.'));
+    };
+    img.src = url;
+  });
+
+// ---- Validasi file backup sebelum restore ---------------------------------------
+const COLLECTION_LABELS: Record<string, string> = {
+  calendar: 'agenda kalender',
+  classes: 'kelas',
+  students: 'peserta didik',
+  subjects: 'mata pelajaran',
+  cps: 'CP',
+  cpAnalyses: 'baris analisis CP',
+  tps: 'TP',
+  atps: 'ATP',
+  protas: 'baris PROTA',
+  promes: 'baris PROMES',
+  modules: 'perencanaan pembelajaran',
+  jobsheets: 'jobsheet',
+  journals: 'jurnal mengajar',
+  attendances: 'catatan presensi',
+  assessments: 'asesmen',
+  grades: 'nilai',
+  followUps: 'remedial/pengayaan',
+};
+
+interface BackupCheck {
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  summary: string;
+  db: WorkspaceDatabase | null;
+}
+
+const validateBackup = (raw: any): BackupCheck => {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const fail = (msg: string): BackupCheck => ({ ok: false, errors: [msg, ...errors], warnings, summary: '', db: null });
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return fail('Isi file bukan data backup MotoTeach (bukan objek JSON).');
+  }
+  if (!raw.teacher || typeof raw.teacher !== 'object' || Array.isArray(raw.teacher)) {
+    errors.push('Profil guru (teacher) tidak ditemukan di file ini.');
+  }
+  DATA_COLLECTIONS.forEach((k) => {
+    const v = raw[k];
+    if (v === undefined) return;
+    if (!Array.isArray(v)) {
+      errors.push(`Koleksi "${k}" harus berupa daftar.`);
+      return;
+    }
+    const seen = new Set<string>();
+    let notObject = 0;
+    let noId = 0;
+    let dup = 0;
+    v.forEach((item: any) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        notObject++;
+        return;
+      }
+      if (typeof item.id !== 'string' || !item.id) {
+        noId++;
+        return;
+      }
+      if (seen.has(item.id)) dup++;
+      else seen.add(item.id);
+    });
+    if (notObject) errors.push(`${notObject} data pada "${k}" bukan objek yang valid.`);
+    if (noId) errors.push(`${noId} data pada "${k}" tidak memiliki id.`);
+    if (dup) warnings.push(`${dup} id ganda pada "${k}".`);
+  });
+  if (errors.length) return { ok: false, errors, warnings, summary: '', db: null };
+
+  const db = normalizeWorkspace(raw);
+  if (!db) return fail('Struktur data tidak dikenali.');
+
+  const any = db as any;
+  const classIds = new Set<string>((any.classes || []).map((c: any) => c.id));
+  const studentIds = new Set<string>((any.students || []).map((x: any) => x.id));
+  const assessmentIds = new Set<string>((any.assessments || []).map((x: any) => x.id));
+  const orphanStudents = (any.students || []).filter((x: any) => !classIds.has(x.classId)).length;
+  const orphanGrades = (any.grades || []).filter((g: any) => !studentIds.has(g.studentId) || !assessmentIds.has(g.assessmentId)).length;
+  if (orphanStudents) warnings.push(`${orphanStudents} peserta didik merujuk kelas yang tidak ada di file.`);
+  if (orphanGrades) warnings.push(`${orphanGrades} nilai merujuk siswa atau asesmen yang tidak ada di file.`);
+
+  const parts = DATA_COLLECTIONS.filter((k) => Array.isArray(any[k]) && any[k].length > 0).map(
+    (k) => `${any[k].length} ${COLLECTION_LABELS[k] || k}`
+  );
+  const summary = parts.length ? parts.join(', ') : 'tidak ada data (file kosong)';
+  return { ok: true, errors, warnings, summary, db };
 };
 
 const lowerFirst = (s: string): string => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
@@ -2290,16 +2496,10 @@ export default function App() {
     }
   });
 
-  const [db, setDb] = useState<WorkspaceDatabase>(() => {
-    try {
-      const saved = localStorage.getItem(APP_CONFIG.storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return normalizeWorkspace(parsed) || parsed;
-      }
-    } catch {}
-    return createEmptyDatabase();
-  });
+  // Data lokal dimuat sekali; bila rusak, salinan mentahnya diamankan sebelum efek penyimpanan menimpa.
+  const initialLoadRef = useRef<LocalLoadResult | null>(null);
+  if (initialLoadRef.current === null) initialLoadRef.current = loadLocalDatabase();
+  const [db, setDb] = useState<WorkspaceDatabase>(() => (initialLoadRef.current as LocalLoadResult).db);
 
   const [activePage, setActivePage] = useState<PageId>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -2405,6 +2605,21 @@ export default function App() {
   const lastErrorToastRef = useRef(0);
   const [syncDetail, setSyncDetail] = useState('');
 
+  // Data lokal rusak saat dimuat: beri tahu pengguna dan lupakan penanda "belum tersinkron"
+  // agar data cloud dapat dimuat kembali (bukan data kosong yang menimpa cloud).
+  useEffect(() => {
+    const info = initialLoadRef.current;
+    if (!info || !info.recovered) return;
+    writeStored(APP_CONFIG.dirtyKey, null);
+    dirtyRef.current = false;
+    showToast(
+      'error',
+      info.backedUp
+        ? 'Data lokal di browser ini rusak dan tidak dapat dibaca. Salinan mentahnya diamankan (unduh dari Pengaturan & Backup). Data akan dimuat dari cloud setelah sinkronisasi.'
+        : 'Data lokal di browser ini rusak dan tidak dapat dibaca, dan salinannya gagal diamankan (penyimpanan penuh). Data akan dimuat dari cloud setelah sinkronisasi.'
+    );
+  }, []);
+
   // Bersihkan sisa login lokal versi lama (hash kata sandi di browser) saat aplikasi dimuat
   useEffect(() => {
     APP_CONFIG.legacyKeys.forEach((k) => {
@@ -2447,7 +2662,7 @@ export default function App() {
     lastSyncOkRef.current = true;
     setSyncStatus('connected');
     setSyncDetail('');
-    setLastSyncTime(new Date().toLocaleTimeString('id-ID'));
+    setLastSyncTime(formatJamID());
   };
 
   const notifySyncError = (detail: string, forceToast = false) => {
@@ -3395,13 +3610,20 @@ export default function App() {
             onSyncNow={handleManualSync}
             onPullFromCloud={handlePullFromCloud}
             onForcePush={handleForcePush}
-            onRestoreDatabase={(restored) =>
+            onRestoreDatabase={(restored, summary, warnings) =>
               askConfirm(
                 'Pulihkan Database dari File Backup?',
-                'Data saat ini akan digantikan oleh data dari file backup JSON yang Anda pilih. Lanjutkan?',
+                `File berisi: ${summary}. Data saat ini akan DIGANTI oleh isi file ini. Salinan data saat ini diunduh otomatis lebih dulu sebagai backup.` +
+                  (warnings.length ? ` Catatan: ${warnings.join(' ')}` : '') +
+                  ' Lanjutkan?',
                 () => {
-                  updateDatabase(() => normalizeWorkspace(restored) || restored, 'Pemulihan database dari backup JSON berhasil!');
-                }
+                  if (!downloadDatabaseFile(dbRef.current, 'MotoTeach_Backup_Sebelum_Restore')) {
+                    showToast('error', 'Gagal membuat backup data saat ini. Pemulihan dibatalkan dan data Anda tidak diubah.');
+                    return;
+                  }
+                  void updateDatabase(() => restored, 'Pemulihan database dari backup JSON berhasil!');
+                },
+                { confirmLabel: 'Ya, Pulihkan' }
               )
             }
             onResetLocal={() =>
@@ -3443,20 +3665,20 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen flex transition-colors duration-200 font-sans ${
+      className={`mt-app-root ${printPreview.open ? 'mt-printing' : ''} min-h-screen flex transition-colors duration-200 font-sans ${
         dark ? 'bg-[#0B1324] text-slate-100' : 'bg-[#F6F7FB] text-[#202633]'
       }`}
     >
       {mobileDrawerOpen && (
         <div
-          className="fixed inset-0 bg-black/50 z-40 lg:hidden backdrop-blur-xs"
+          className="mt-noprint fixed inset-0 bg-black/50 z-40 lg:hidden backdrop-blur-xs"
           onClick={() => setMobileDrawerOpen(false)}
         />
       )}
 
       {/* SIDEBAR KIRI */}
       <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col transition-all duration-300 select-none ${
+        className={`mt-noprint fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col transition-all duration-300 select-none ${
           dark ? 'bg-[#0F1B33] border-r border-slate-800' : 'bg-[#173B70] text-white'
         } ${sidebarCollapsed ? 'lg:w-20' : 'lg:w-72'} ${
           mobileDrawerOpen ? 'translate-x-0 w-72' : '-translate-x-full lg:translate-x-0'
@@ -3571,7 +3793,7 @@ export default function App() {
       </aside>
 
       {/* AREA KONTEN UTAMA */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="mt-noprint flex-1 flex flex-col min-w-0">
         <header
           className={`sticky top-0 z-30 border-b px-4 sm:px-6 py-3 flex items-center justify-between gap-3 backdrop-blur-md ${
             dark ? 'bg-[#0F1B33]/90 border-slate-800' : 'bg-white/90 border-slate-200/80'
@@ -3731,7 +3953,7 @@ export default function App() {
       </div>
 
       {/* TOAST NOTIFICATIONS */}
-      <div className="fixed bottom-4 right-4 z-50 space-y-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none">
+      <div className="mt-noprint fixed bottom-4 right-4 z-50 space-y-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none">
         {toasts.map((t) => (
           <div
             key={t.id}
@@ -3751,7 +3973,7 @@ export default function App() {
 
       {/* CONFIRMATION DIALOG */}
       {confirmModal.open && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="mt-noprint fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div
             className={`max-w-md w-full rounded-2xl p-6 shadow-2xl border ${
               dark ? 'bg-[#152238] border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
@@ -3788,8 +4010,8 @@ export default function App() {
 
       {/* MODAL PRINT PREVIEW A4 */}
       {printPreview.open && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-6 overflow-y-auto">
-          <div className="bg-white text-slate-900 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+        <div className="mt-print-overlay fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-2 sm:p-6 overflow-y-auto">
+          <div className="mt-print-sheet bg-white text-slate-900 w-full max-w-4xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
             <div className="px-5 py-3.5 bg-[#173B70] text-white flex items-center justify-between print:hidden">
               <div className="flex items-center gap-2">
                 <Printer size={18} />
@@ -3810,7 +4032,7 @@ export default function App() {
                 </button>
               </div>
             </div>
-            <div className="p-6 sm:p-10 overflow-y-auto bg-white text-slate-900 print:p-0">
+            <div className="mt-print-body p-6 sm:p-10 overflow-y-auto bg-white text-slate-900 print:p-0">
               {printPreview.kop !== false && <KopSuratInstansi teacher={db.teacher} subtitle={printPreview.title} />}
               {printPreview.content}
               <div className="mt-10 grid grid-cols-2 gap-8 text-xs sm:text-sm pt-4 break-inside-avoid">
@@ -3822,7 +4044,7 @@ export default function App() {
                   <p>NIP. {db.teacher.nipKepalaSekolah || APP_CONFIG.schoolDefault.nipKepalaSekolah}</p>
                 </div>
                 <div className="text-left sm:pl-12">
-                  <p>Kebumen, {new Date().toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+                  <p>Kebumen, {formatTanggalID()}</p>
                   <p className="font-semibold">Guru Mata Pelajaran</p>
                   <div className="h-16" />
                   <p className="font-bold underline">
@@ -4269,16 +4491,26 @@ const TeacherIdentityView: React.FC<{
     dark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
   }`;
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const [photoError, setPhotoError] = useState('');
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setForm((f) => ({ ...f, fotoUrl: reader.result as string }));
-      }
-    };
-    reader.readAsDataURL(file);
+    setPhotoError('');
+    if (file.size > 15 * 1024 * 1024) {
+      setPhotoError('Ukuran file terlalu besar (maksimal 15 MB).');
+      input.value = '';
+      return;
+    }
+    try {
+      const dataUrl = await resizeImageToDataUrl(file);
+      setForm((f) => ({ ...f, fotoUrl: dataUrl }));
+    } catch (err: any) {
+      setPhotoError(err?.message || 'Foto tidak dapat diproses.');
+    } finally {
+      input.value = '';
+    }
   };
 
   return (
@@ -4303,6 +4535,11 @@ const TeacherIdentityView: React.FC<{
           Unggah Foto Profil
           <input type="file" accept="image/*" onChange={handlePhotoUpload} className="hidden" />
         </label>
+        {photoError && (
+          <p className="text-xs font-semibold text-rose-600 dark:text-rose-300 w-full sm:w-auto" role="alert">
+            {photoError}
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -7862,7 +8099,7 @@ const AttendanceView: React.FC<{
   const [activeTab, setActiveTab] = useState<'input' | 'rekap'>('input');
   const [tanggal, setTanggal] = useState(todayISO());
   const [classId, setClassId] = useState(classes[0]?.id || '');
-  const [filterMonth, setFilterMonth] = useState<string>(todayISO().slice(0, 7));
+  const [filterMonth, setFilterMonth] = useState<string>(currentMonthISO());
 
   const activeClassId = classId || classes[0]?.id || '';
   const activeClassObj = classes.find((c) => c.id === activeClassId);
@@ -8049,7 +8286,7 @@ const AttendanceView: React.FC<{
               <div className="flex gap-2">
                 <input
                   type="month"
-                  value={filterMonth === 'ALL' ? todayISO().slice(0, 7) : filterMonth}
+                  value={filterMonth === 'ALL' ? currentMonthISO() : filterMonth}
                   onChange={(e) => setFilterMonth(e.target.value)}
                   disabled={filterMonth === 'ALL'}
                   className={`px-3 py-2 rounded-xl border text-xs min-h-[42px] ${
@@ -8058,7 +8295,7 @@ const AttendanceView: React.FC<{
                 />
                 <button
                   type="button"
-                  onClick={() => setFilterMonth(filterMonth === 'ALL' ? todayISO().slice(0, 7) : 'ALL')}
+                  onClick={() => setFilterMonth(filterMonth === 'ALL' ? currentMonthISO() : 'ALL')}
                   className={`px-3.5 py-2 rounded-xl border text-xs font-bold min-h-[42px] ${
                     filterMonth === 'ALL' ? 'bg-[#173B70] text-white border-[#173B70]' : ''
                   }`}
@@ -8618,7 +8855,7 @@ const SettingsBackupView: React.FC<{
   onForcePush: () => void;
   onSyncNow: () => void;
   onPullFromCloud: () => void;
-  onRestoreDatabase: (db: WorkspaceDatabase) => void;
+  onRestoreDatabase: (db: WorkspaceDatabase, summary: string, warnings: string[]) => void;
   onResetLocal: () => void;
 }> = ({
   settings,
@@ -8680,27 +8917,78 @@ const SettingsBackupView: React.FC<{
     }
   };
 
+  const [fileNotice, setFileNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [hasCorruptBackup] = useState<boolean>(() => {
+    try {
+      return !!localStorage.getItem(CORRUPT_BACKUP_KEY);
+    } catch {
+      return false;
+    }
+  });
+
+  // Ukuran data dibandingkan dengan perkiraan kuota browser dan batas kiriman cloud
+  const dataChars = useMemo(() => {
+    try {
+      return JSON.stringify(db).length;
+    } catch {
+      return 0;
+    }
+  }, [db]);
+  const localPct = Math.min(100, Math.round((dataChars / LOCAL_QUOTA_ESTIMATE_CHARS) * 100));
+  const cloudPct = Math.min(100, Math.round((dataChars / CLOUD_PAYLOAD_LIMIT_CHARS) * 100));
+  const sizeKb = Math.round(dataChars / 1024);
+
   const handleDownloadBackup = () => {
-    const blob = new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `MotoTeach_Backup_${todayISO()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (downloadDatabaseFile(db, 'MotoTeach_Backup')) {
+      setFileNotice({ type: 'ok', text: 'Backup diunduh. Simpan file ini di tempat yang aman.' });
+    } else {
+      setFileNotice({ type: 'err', text: 'Gagal membuat file backup. Coba lagi atau gunakan peramban lain.' });
+    }
+  };
+
+  const handleDownloadCorrupt = () => {
+    let raw: string | null = null;
+    try {
+      raw = localStorage.getItem(CORRUPT_BACKUP_KEY);
+    } catch {
+      raw = null;
+    }
+    if (!raw || !downloadTextFile(raw, `MotoTeach_Data_Lokal_Rusak_${todayISO()}.txt`)) {
+      setFileNotice({ type: 'err', text: 'Salinan data rusak tidak dapat diunduh.' });
+    }
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
     if (!file) return;
+    setFileNotice(null);
+    if (file.size > 25 * 1024 * 1024) {
+      setFileNotice({ type: 'err', text: 'File terlalu besar untuk file backup (maksimal 25 MB). Data Anda tidak diubah.' });
+      input.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
+      let parsed: any;
       try {
-        const parsed = JSON.parse(String(reader.result));
-        if (parsed && parsed.teacher && Array.isArray(parsed.students)) {
-          onRestoreDatabase(parsed);
-        }
-      } catch {}
+        parsed = JSON.parse(String(reader.result));
+      } catch {
+        setFileNotice({ type: 'err', text: 'File bukan JSON yang valid, sehingga tidak dapat dipulihkan. Data Anda tidak diubah.' });
+        return;
+      }
+      const check = validateBackup(parsed);
+      if (!check.ok || !check.db) {
+        setFileNotice({ type: 'err', text: `File backup ditolak: ${check.errors.join(' ')} Data Anda tidak diubah.` });
+        return;
+      }
+      onRestoreDatabase(check.db, check.summary, check.warnings);
+    };
+    reader.onerror = () => {
+      setFileNotice({ type: 'err', text: 'File tidak dapat dibaca. Data Anda tidak diubah.' });
+    };
+    reader.onloadend = () => {
+      input.value = '';
     };
     reader.readAsText(file);
   };
@@ -8844,6 +9132,44 @@ const SettingsBackupView: React.FC<{
 
       <div className={`p-6 rounded-2xl border space-y-4 ${dark ? 'bg-[#13203B] border-slate-800' : 'bg-white border-slate-200'}`}>
         <h3 className="font-bold text-base">Backup & Pemulihan Data (Cadangan File Lokal)</h3>
+        <div className="space-y-1.5" aria-label="Ukuran data">
+          <p className="text-xs text-slate-500">
+            Ukuran data di perangkat ini: <strong>{sizeKb} KB</strong> (±{localPct}% dari perkiraan kuota browser, {cloudPct}% dari batas kiriman cloud).
+          </p>
+          <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+            <div
+              className={`h-full rounded-full ${cloudPct >= 80 ? 'bg-rose-500' : cloudPct >= 60 ? 'bg-amber-500' : 'bg-[#178C8C]'}`}
+              style={{ width: `${Math.max(2, cloudPct)}%` }}
+            />
+          </div>
+          {cloudPct >= 60 && (
+            <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+              Data mendekati batas. Unduh backup dan kurangi data besar (mis. foto) sebelum menambah data lagi.
+            </p>
+          )}
+        </div>
+        {fileNotice && (
+          <div
+            role="status"
+            className={`p-3 rounded-xl text-xs font-semibold ${
+              fileNotice.type === 'ok'
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+            }`}
+          >
+            {fileNotice.text}
+          </div>
+        )}
+        {hasCorruptBackup && (
+          <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-amber-800 dark:text-amber-200">
+              Ada salinan data lokal yang pernah rusak dan diamankan di browser ini.
+            </span>
+            <button type="button" onClick={handleDownloadCorrupt} className="px-3 py-1.5 rounded-lg border border-amber-600 text-amber-800 dark:text-amber-200 font-semibold min-h-[36px]">
+              Unduh salinan
+            </button>
+          </div>
+        )}
         <div className="flex flex-wrap gap-3">
           <button
             onClick={handleDownloadBackup}
