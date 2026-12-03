@@ -20,6 +20,8 @@
   #root {
     height: auto !important;
     min-height: 0 !important;
+    width: 100% !important;
+    min-width: 0 !important;
     overflow: visible !important;
     background: #ffffff !important;
   }
@@ -74,5 +76,17 @@
 
   .mt-printing .mt-print-body tr {
     break-inside: auto;
+  }
+
+  /* Sel tabel tidak boleh melebar melewati halaman; kata yang terlalu panjang dipatahkan */
+  .mt-printing .mt-print-body td,
+  .mt-printing .mt-print-body th {
+    overflow-wrap: break-word;
+  }
+
+  /* Tabel Perencanaan Pembelajaran: lebar kolom tetap (6rem, 10rem, sisanya) agar tidak melebihi halaman */
+  .mt-printing .mt-print-body .mt-plan-table {
+    table-layout: fixed;
+    width: 100% !important;
   }
 }

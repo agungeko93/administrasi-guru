@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { RichTextEditor, RichTextView, richToPlain, isRichEmpty } from './RichTextEditor';
+import { RichTextEditor, RichTextView, richToPlain, isRichEmpty, normalizeSpaces } from './RichTextEditor';
 import './print.css';
 import {
   LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen,
@@ -1168,6 +1168,21 @@ const migrateTeachingModules = (d: any): any => {
   return { ...d, modules: modules.map((m) => (m && m.schemaVersion === 2 ? m : upgradeModule(m || {}, d))) };
 };
 
+// Membersihkan spasi tak-terputus (nbsp) di SEMUA teks data. Teks hasil tempel dengan nbsp tidak bisa
+// turun baris sehingga terpotong di tabel cetak. Idempoten dan tidak mengubah struktur data.
+const cleanSpacesDeep = <T,>(v: T): T => {
+  if (typeof v === 'string') return normalizeSpaces(v) as unknown as T;
+  if (Array.isArray(v)) return v.map((x) => cleanSpacesDeep(x)) as unknown as T;
+  if (v && typeof v === 'object') {
+    const o: Record<string, unknown> = {};
+    Object.keys(v as Record<string, unknown>).forEach((k) => {
+      o[k] = cleanSpacesDeep((v as Record<string, unknown>)[k]);
+    });
+    return o as T;
+  }
+  return v;
+};
+
 // Memvalidasi & melengkapi struktur database dari cloud/backup. Mengembalikan null jika tidak valid.
 const normalizeWorkspace = (raw: any): WorkspaceDatabase | null => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -1177,7 +1192,7 @@ const normalizeWorkspace = (raw: any): WorkspaceDatabase | null => {
   DATA_COLLECTIONS.forEach((k) => {
     if (!Array.isArray(merged[k])) merged[k] = [];
   });
-  return migrateTeachingModules(migrateLearningObjectives(merged)) as WorkspaceDatabase;
+  return cleanSpacesDeep(migrateTeachingModules(migrateLearningObjectives(merged))) as WorkspaceDatabase;
 };
 
 // ---- Pemuatan data lokal yang aman ---------------------------------------------
@@ -3018,7 +3033,7 @@ export default function App() {
   }, [isAuthenticated]);
 
   const updateDatabase = async (updater: (prev: WorkspaceDatabase) => WorkspaceDatabase, toastMsg?: string) => {
-    const nextDb = { ...updater(dbRef.current), lastUpdated: new Date().toISOString() };
+    const nextDb = cleanSpacesDeep({ ...updater(dbRef.current), lastUpdated: new Date().toISOString() });
     dbRef.current = nextDb;
     changeCounterRef.current += 1;
     markDirty(true);
@@ -7229,7 +7244,7 @@ const PlanPrint: React.FC<{ m: TeachingModule; subject?: Subject; teacher: Teach
           ))}
         </tbody>
       </table>
-      <table className="w-full border-collapse border border-slate-800">
+      <table className="mt-plan-table w-full border-collapse border border-slate-800">
         <tbody>
           {groups.map((g) => {
             const rows = g.rows.filter((r) => r.show);

@@ -34,6 +34,15 @@ const safeFromCodePoint = (n: number): string => {
   }
 };
 
+// Spasi tak-terputus (nbsp dan sejenisnya) dari hasil tempel (Word, web, AI) membuat teks tidak bisa
+// turun baris: di tabel cetak satu kalimat panjang menjadi satu baris yang terpotong. Dijadikan spasi biasa.
+// (Daftar dan paragraf memakai white-space: pre-wrap, sehingga spasi ganda tetap terlihat.)
+export const normalizeSpaces = (s: string): string =>
+  s
+    .replace(/&nbsp;|&#160;|&#xa0;/gi, ' ')
+    .replace(/[\u00A0\u202F\u2007]/g, ' ')
+    .replace(/\u2060/g, '');
+
 const decodeEntities = (s: string): string =>
   s
     .replace(/&nbsp;/gi, ' ')
@@ -152,7 +161,7 @@ const rebuildAllowed = (html: string): string => {
       if (!skipName) {
         if (!stack.length && !tok.trim()) continue; // spasi/baris baru antar-blok diabaikan
         ensureBlock();
-        out.push(tok.replace(/>/g, '&gt;'));
+        out.push(normalizeSpaces(tok).replace(/>/g, '&gt;'));
       }
       continue;
     }
