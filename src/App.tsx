@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { RichTextEditor, RichTextView, richToPlain, isRichEmpty } from './RichTextEditor';
 import './print.css';
+import type { AlurCounts } from './components/common/AlurStepper';
+import { AlurStepper } from './components/common/AlurStepper';
+import { StatCard } from './components/common/StatCard';
+import { KopSuratInstansi, SchoolLogo } from './components/layout/SchoolBranding';
 import { apiService, isConnectionFailure } from './services/apiService';
 import { APPS_SCRIPT_CODE_BUNDLE } from './services/appsScriptCode';
 import { clearAuthSession, getAuthToken, readAuthSession, saveAuthSession } from './services/auth';
@@ -15,108 +19,7 @@ import { TINGKAT_LIST, emptyKkForm, kktpFor, kktpPresetFor, kktpToForm, parseKkt
 import { CLOUD_PAYLOAD_LIMIT_CHARS, CORRUPT_BACKUP_KEY, LOCAL_QUOTA_ESTIMATE_CHARS, downloadDatabaseFile, downloadTextFile, loadLocalDatabase, readStoredFlag, readStoredNumber, readUrlOverride, resizeImageToDataUrl, writeStored } from './utils/storage';
 import type { ATPItem, AgendaCategory, AppSettings, Assessment, AttendanceRecord, CPAnalysis, CalendarEvent, CloudResponse, ConfirmState, FollowUpRecord, GradeRecord, Jobsheet, KktpForm, LearningObjective, LearningOutcome, LocalLoadResult, PageId, PromesItem, ProtaItem, SchoolClass, Student, Subject, TeacherProfile, TeachingJournal, TeachingModule, ToastMessage, WorkspaceDatabase } from './types';
 import { cleanSpacesDeep, hasUserData, normalizeWorkspace, sameContent, validateBackup } from './utils/workspace';
-import {
-  LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen,
-  Target, FileSearch, GitCommitHorizontal, CalendarRange, CalendarDays,
-  FileText, Wrench, BookMarked, ClipboardCheck, Award, BarChart3,
-  HeartHandshake, Settings, HelpCircle, Menu, X, ChevronLeft, ChevronRight,
-  Sun, Moon, Cloud, Database, AlertTriangle, CheckCircle2, Info, Printer,
-  Plus, Trash2, Edit3, ArrowUp, ArrowDown, Download, Upload, Sparkles,
-  ShieldCheck, Copy, Check, RotateCcw, Lock, LogOut, Eye, EyeOff,
-  KeyRound, User, Search, ListChecks, ChevronDown
-} from 'lucide-react';
-
-// ============================================================================
-// 5. KOMPONEN LOGO & KOP SURAT RESMI SMK NEGERI 1 GOMBONG
-// ============================================================================
-const JatengLogo: React.FC<{ size?: number; className?: string }> = ({ size = 68, className = '' }) => {
-  const [imgError, setImgError] = useState(false);
-
-  if (!imgError) {
-    return (
-      <img
-        src={APP_CONFIG.schoolDefault.logoJatengUrl}
-        alt="Logo Provinsi Jawa Tengah"
-        width={size}
-        height={size}
-        onError={() => setImgError(true)}
-        className={`object-contain select-none ${className}`}
-        style={{ width: size, height: size }}
-      />
-    );
-  }
-
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
-      <path d="M32 4L56 16V34C56 48 32 60 32 60C32 60 8 48 8 34V16L32 4Z" fill="#173B70" stroke="#FBBF24" strokeWidth="2.5" />
-      <polygon points="32,12 35,21 44,21 37,26 39,35 32,30 25,35 27,26 20,21 29,21" fill="#FBBF24" />
-      <text x="32" y="48" textAnchor="middle" fill="#FFFFFF" fontSize="8" fontWeight="bold">JATENG</text>
-    </svg>
-  );
-};
-
-const SchoolLogo: React.FC<{ size?: number; className?: string }> = ({ size = 44, className = '' }) => {
-  const [imgError, setImgError] = useState(false);
-
-  if (!imgError) {
-    return (
-      <img
-        src={APP_CONFIG.schoolDefault.logoUrl}
-        alt="Logo SMK Negeri 1 Gombong"
-        width={size}
-        height={size}
-        onError={() => setImgError(true)}
-        className={`object-contain select-none ${className}`}
-        style={{ width: size, height: size }}
-      />
-    );
-  }
-
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" className={className}>
-      <circle cx="32" cy="32" r="30" fill="#173B70" stroke="#178C8C" strokeWidth="3" />
-      <path d="M32 10L48 20V38C48 47 32 54 32 54C32 54 16 47 16 38V20L32 10Z" fill="#FFFFFF" fillOpacity="0.15" />
-      <circle cx="32" cy="31" r="10" stroke="#FFFFFF" strokeWidth="3" />
-    </svg>
-  );
-};
-
-const KopSuratInstansi: React.FC<{ teacher: TeacherProfile; subtitle?: string }> = ({ teacher, subtitle }) => (
-  <div className="border-b-4 border-double border-slate-900 pb-3 mb-5 text-slate-900">
-    <div className="flex items-center justify-between gap-3 sm:gap-5">
-      <div className="shrink-0">
-        <JatengLogo size={74} />
-      </div>
-      <div className="text-center flex-1 leading-snug">
-        <p className="text-xs sm:text-sm font-semibold tracking-wide uppercase">
-          {APP_CONFIG.schoolDefault.pemerintah}
-        </p>
-        <p className="text-xs sm:text-sm font-bold tracking-wide uppercase">
-          {APP_CONFIG.schoolDefault.dinas}
-        </p>
-        <h2 className="text-sm sm:text-lg font-extrabold tracking-wide uppercase mt-0.5 leading-tight">
-          SEKOLAH MENENGAH KEJURUAN NEGERI 1
-          <br />
-          GOMBONG
-        </h2>
-        <p className="text-[10px] sm:text-xs text-slate-800 mt-0.5">
-          {teacher.alamatSekolah || APP_CONFIG.schoolDefault.alamat} Telepon {teacher.teleponSekolah || APP_CONFIG.schoolDefault.telepon}
-        </p>
-        <p className="text-[10px] sm:text-xs text-slate-800">
-          Faksimile {APP_CONFIG.schoolDefault.faksimile} Surat Elektronik {APP_CONFIG.schoolDefault.email}
-        </p>
-      </div>
-      <div className="shrink-0">
-        <SchoolLogo size={74} />
-      </div>
-    </div>
-    {subtitle && (
-      <div className="mt-3 pt-2 border-t border-slate-400 text-center">
-        <h3 className="text-sm sm:text-base font-bold uppercase tracking-wide">{subtitle}</h3>
-      </div>
-    )}
-  </div>
-);
+import { LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen, Target, FileSearch, GitCommitHorizontal, CalendarRange, CalendarDays, FileText, Wrench, BookMarked, ClipboardCheck, Award, BarChart3, HeartHandshake, Settings, HelpCircle, Menu, X, ChevronLeft, ChevronRight, Sun, Moon, Cloud, Database, AlertTriangle, CheckCircle2, Info, Printer, Plus, Trash2, Edit3, ArrowUp, ArrowDown, Download, Upload, Sparkles, ShieldCheck, Copy, Check, RotateCcw, Lock, LogOut, Eye, EyeOff, KeyRound, User, Search, ListChecks, ChevronDown } from 'lucide-react';
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => readAuthSession() !== null);
@@ -2187,31 +2090,6 @@ const DashboardView: React.FC<{
   );
 };
 
-const StatCard: React.FC<{
-  label: string;
-  value: string | number;
-  sub: string;
-  icon: React.ReactNode;
-  dark: boolean;
-  onClick: () => void;
-}> = ({ label, value, sub, icon, dark, onClick }) => (
-  <button
-    onClick={onClick}
-    className={`p-5 rounded-2xl border text-left transition-all hover:shadow-md ${
-      dark ? 'bg-[#13203B] border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200/80 hover:border-blue-200'
-    }`}
-  >
-    <div className="flex items-center justify-between">
-      <span className="text-[11px] font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400">
-        {label}
-      </span>
-      <span className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800">{icon}</span>
-    </div>
-    <p className="text-3xl font-extrabold mt-2">{value}</p>
-    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">{sub}</p>
-  </button>
-);
-
 // --- 2. IDENTITAS GURU ---
 const TeacherIdentityView: React.FC<{
   teacher: TeacherProfile;
@@ -3391,73 +3269,6 @@ const CPView: React.FC<{
         })}
       </div>
     </div>
-  );
-};
-
-// --- 7. ANALISIS CAPAIAN PEMBELAJARAN ---
-// ============================================================================
-// ALUR PENYUSUNAN: CP -> ANALISIS CP -> TUJUAN PEMBELAJARAN (TP) -> ATP
-// ============================================================================
-type AlurStep = 'cp' | 'analisis_cp' | 'tp' | 'atp';
-interface AlurCounts {
-  cp: number;
-  analisis_cp: number;
-  tp: number;
-  atp: number;
-}
-
-const AlurStepper: React.FC<{
-  current: AlurStep;
-  counts: AlurCounts;
-  dark: boolean;
-  onNavigate: (p: PageId) => void;
-}> = ({ current, counts, dark, onNavigate }) => {
-  const steps: { id: AlurStep; label: string; hint: string }[] = [
-    { id: 'cp', label: 'CP', hint: 'Pahami capaian' },
-    { id: 'analisis_cp', label: 'Analisis CP', hint: 'Kompetensi × materi' },
-    { id: 'tp', label: 'Tujuan Pembelajaran', hint: 'Rumuskan TP' },
-    { id: 'atp', label: 'ATP', hint: 'Urutkan & alokasi JP' },
-  ];
-  return (
-    <ol className="flex flex-wrap gap-2" aria-label="Alur penyusunan perangkat kurikulum">
-      {steps.map((s, i) => {
-        const active = s.id === current;
-        const done = counts[s.id] > 0;
-        return (
-          <li key={s.id}>
-            <button
-              type="button"
-              onClick={() => onNavigate(s.id)}
-              aria-current={active ? 'step' : undefined}
-              className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold min-h-[44px] transition-colors ${
-                active
-                  ? 'bg-[#173B70] text-white border-[#173B70]'
-                  : dark
-                  ? 'bg-[#13203B] border-slate-700 text-slate-200 hover:bg-slate-800'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <span
-                className={`w-5 h-5 rounded-full text-[11px] flex items-center justify-center shrink-0 ${
-                  active ? 'bg-white/20' : done ? 'bg-emerald-500 text-white' : 'bg-slate-200 text-slate-600'
-                }`}
-              >
-                {done && !active ? <Check size={12} /> : i + 1}
-              </span>
-              <span className="text-left leading-tight">
-                <span className="block">
-                  {s.label}
-                  {counts[s.id] > 0 ? ` (${counts[s.id]})` : ''}
-                </span>
-                <span className={`block text-[10px] font-normal ${active ? 'text-blue-100' : 'text-slate-400'}`}>
-                  {s.hint}
-                </span>
-              </span>
-            </button>
-          </li>
-        );
-      })}
-    </ol>
   );
 };
 
