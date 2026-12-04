@@ -1,6 +1,20 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { RichTextEditor, RichTextView, richToPlain, isRichEmpty, normalizeSpaces } from './RichTextEditor';
+import { RichTextEditor, RichTextView, richToPlain, isRichEmpty } from './RichTextEditor';
 import './print.css';
+import { apiService, isConnectionFailure } from './services/apiService';
+import { APPS_SCRIPT_CODE_BUNDLE } from './services/appsScriptCode';
+import { clearAuthSession, getAuthToken, readAuthSession, saveAuthSession } from './services/auth';
+import { APP_CONFIG } from './config/appConfig';
+import { DEFAULT_BIDANG_KEAHLIAN, DIMENSI_PROFIL, PRINSIP_PM, SISTEM_PENJADWALAN, alokasiRingkas, buildTpDraft, compareTp, cpTextForTp, faseOfTingkat, hasText, jamPelajaranText, nextKodeTp, planChecklist, resyncAtps, schoolShortName, semesterLabel } from './utils/curriculum';
+import { currentMonthISO, formatJamID, formatTanggalID, todayISO } from './utils/date';
+import { DEFAULT_SETTINGS, createEmptyDatabase } from './data/defaults';
+import { createDemoDatabase } from './data/demoData';
+import { clampNumber, usageText } from './utils/format';
+import { uid } from './utils/id';
+import { TINGKAT_LIST, emptyKkForm, kktpFor, kktpPresetFor, kktpToForm, parseKktpForm } from './utils/kktp';
+import { CLOUD_PAYLOAD_LIMIT_CHARS, CORRUPT_BACKUP_KEY, LOCAL_QUOTA_ESTIMATE_CHARS, downloadDatabaseFile, downloadTextFile, loadLocalDatabase, readStoredFlag, readStoredNumber, readUrlOverride, resizeImageToDataUrl, writeStored } from './utils/storage';
+import type { ATPItem, AgendaCategory, AppSettings, Assessment, AttendanceRecord, CPAnalysis, CalendarEvent, CloudResponse, ConfirmState, FollowUpRecord, GradeRecord, Jobsheet, KktpForm, LearningObjective, LearningOutcome, LocalLoadResult, PageId, PromesItem, ProtaItem, SchoolClass, Student, Subject, TeacherProfile, TeachingJournal, TeachingModule, ToastMessage, WorkspaceDatabase } from './types';
+import { cleanSpacesDeep, hasUserData, normalizeWorkspace, sameContent, validateBackup } from './utils/workspace';
 import {
   LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen,
   Target, FileSearch, GitCommitHorizontal, CalendarRange, CalendarDays,
@@ -11,1736 +25,6 @@ import {
   ShieldCheck, Copy, Check, RotateCcw, Lock, LogOut, Eye, EyeOff,
   KeyRound, User, Search, ListChecks, ChevronDown
 } from 'lucide-react';
-
-// ============================================================================
-// 1. KONFIGURASI TERPUSAT (APP CONFIG)
-// ============================================================================
-const APP_CONFIG = {
-  appName: 'Digital Personal Workspace',
-  appSubtitle: 'Personal Teacher Workspace',
-  defaultAppsScriptUrl:
-    'https://script.google.com/macros/s/AKfycby0Fkne3fjXNGysL5tq4hRNSUO6omzKHu-7MNqeeqnAJ62ii6JbHW2sFDuHG22aLmneWQ/exec',
-  schoolDefault: {
-    namaSekolah: 'SEKOLAH MENENGAH KEJURUAN NEGERI 1 GOMBONG',
-    namaSekolahSingkat: 'SMK NEGERI 1 GOMBONG',
-    pemerintah: 'PEMERINTAH PROVINSI JAWA TENGAH',
-    dinas: 'DINAS PENDIDIKAN DAN KEBUDAYAAN',
-    npsn: '20330330',
-    alamat: 'Jalan Wilis Nomor 15 Wero, Gombong, Kebumen Kode Pos 54416',
-    telepon: '0287-472828',
-    faksimile: '0287-472828',
-    email: 'jaya@smkn1gombong.sch.id',
-    website: 'www.smkn1gombong.sch.id',
-    logoJatengUrl: 'https://raw.githubusercontent.com/agungeko93/administrasi-guru/main/Logo%20Provinsi%20Jawa%20tengah.png',
-    logoUrl: 'https://raw.githubusercontent.com/agungeko93/administrasi-guru/main/Logo_Stemsago.png',
-    kepalaSekolah: 'Arif Sugianto, S.Pd., M.Pd.',
-    nipKepalaSekolah: '19750412 200003 1 004',
-  },
-  programKeahlian: 'Teknik Otomotif',
-  konsentrasiKeahlian: 'Teknik Sepeda Motor (TSM)',
-  timezone: 'Asia/Jakarta',
-  currency: 'IDR',
-  storageKey: 'mototeach_workspace_v1_data',
-  configKey: 'mototeach_workspace_v1_config',
-  authStoreKey: 'mototeach_workspace_v2_auth',
-  // Kunci lama (login lokal v1) yang dibersihkan otomatis dari browser
-  legacyKeys: ['mototeach_workspace_v1_session', 'mototeach_workspace_v1_pwd_hash'],
-  cloudVersionKey: 'mototeach_workspace_v1_cloud_version',
-  dirtyKey: 'mototeach_workspace_v1_dirty',
-  navGroupsKey: 'mototeach_workspace_v1_nav_groups',
-  urlOverrideKey: 'mototeach_workspace_v1_url_override',
-};
-
-// ============================================================================
-// 2. DEFINISI TIPE DATA (TYPESCRIPT INTERFACES)
-// ============================================================================
-interface AppSettings {
-  appsScriptUrl: string;
-  tahunAjaran: string;
-  semester: 'Ganjil' | 'Genap';
-  darkMode: boolean;
-  kktpDefault: number;
-  autoSyncOnLoad: boolean;
-  onboardingCompleted: boolean;
-}
-
-interface TeacherProfile {
-  id: string;
-  namaLengkap: string;
-  gelarDepan: string;
-  gelarBelakang: string;
-  nip: string;
-  nuptk: string;
-  pangkatGolongan: string;
-  jabatan: string;
-  namaSekolah: string;
-  npsn: string;
-  alamatSekolah: string;
-  teleponSekolah: string;
-  email: string;
-  noHp: string;
-  fotoUrl: string;
-  mataPelajaran: string;
-  konsentrasiKeahlian: string;
-  tahunAjaran: string;
-  kepalaSekolah: string;
-  nipKepalaSekolah: string;
-}
-
-type AgendaCategory =
-  | 'Hari Efektif'
-  | 'Libur Nasional'
-  | 'Libur Sekolah'
-  | 'Kegiatan Sekolah'
-  | 'Asesmen'
-  | 'Praktik Bengkel'
-  | 'Kegiatan Industri'
-  | 'Lainnya';
-
-interface CalendarEvent {
-  id: string;
-  tanggalMulai: string;
-  tanggalSelesai: string;
-  judul: string;
-  kategori: AgendaCategory;
-  semester: 'Ganjil' | 'Genap';
-  keterangan: string;
-}
-
-interface SchoolClass {
-  id: string;
-  namaKelas: string;
-  fase: 'E' | 'F';
-  tingkat: 'X' | 'XI' | 'XII';
-  tahunAjaran: string;
-  semester: 'Ganjil' | 'Genap';
-  waliKelas: string;
-}
-
-interface Student {
-  id: string;
-  nis: string;
-  nisn: string;
-  namaLengkap: string;
-  jenisKelamin: 'L' | 'P';
-  classId: string;
-  statusAktif: 'Aktif' | 'Nonaktif';
-  keterangan: string;
-}
-
-interface Subject {
-  id: string;
-  namaMapel: string;
-  kelompok: string;
-  programKeahlian: string;
-  konsentrasiKeahlian: string;
-  fase: 'E' | 'F';
-  tingkat: 'X' | 'XI' | 'XII';
-  jumlahJp: number;
-  tahunAjaran: string;
-  semester: 'Ganjil' | 'Genap';
-  keterangan: string;
-}
-
-interface LearningOutcome {
-  id: string;
-  subjectId: string;
-  fase: 'E' | 'F';
-  elemen: string;
-  deskripsiCp: string;
-  tahunDokumen: string;
-  sumberDokumen: string;
-  statusAktif: boolean;
-}
-
-interface CPAnalysis {
-  id: string;
-  cpId: string;
-  subjectId: string;
-  fase: 'E' | 'F';
-  elemen: string;
-  kompetensi: string;
-  lingkupMateri: string;
-  kataKerjaOperasional: string;
-  buktiKetercapaian: string;
-  kebutuhanPraktik: string;
-  aspekK3: string;
-  keterangan: string;
-}
-
-// Tujuan Pembelajaran (TP): hasil merumuskan kompetensi + lingkup materi dari Analisis CP
-interface LearningObjective {
-  id: string;
-  subjectId: string;
-  fase: 'E' | 'F';
-  tingkat: 'X' | 'XI' | 'XII';
-  elemen: string;
-  analysisIds: string[]; // baris Analisis CP yang menjadi dasar TP ini
-  kodeTp: string;
-  rumusan: string;
-  konteks: string; // karakteristik peserta didik, visi-misi, sumber daya satuan pendidikan
-  keterangan: string;
-}
-
-interface ATPItem {
-  id: string;
-  subjectId: string;
-  analysisId: string;
-  tpId?: string; // TP sumber (halaman Tujuan Pembelajaran)
-  tingkat?: 'X' | 'XI' | 'XII';
-  prinsipUrutan?: string;
-  fase: 'E' | 'F';
-  tahunAjaran: string;
-  semester: 'Ganjil' | 'Genap';
-  elemen: string;
-  kodeTp: string;
-  tujuanPembelajaran: string;
-  kompetensi: string;
-  lingkupMateri: string;
-  urutan: number;
-  alokasiJp: number;
-  keterangan: string;
-}
-
-interface ProtaItem {
-  id: string;
-  subjectId: string;
-  atpId: string;
-  fase: 'E' | 'F';
-  tingkat: 'X' | 'XI' | 'XII';
-  tahunAjaran: string;
-  semester: 'Ganjil' | 'Genap';
-  bulan: string;
-  alokasiJp: number;
-  keterangan: string;
-}
-
-interface PromesItem {
-  id: string;
-  protaId: string;
-  subjectId: string;
-  atpId: string;
-  semester: 'Ganjil' | 'Genap';
-  bulan: string;
-  mingguKe: number;
-  jp: number;
-  jenisMinggu: 'Efektif' | 'Asesmen' | 'Tidak Efektif';
-  keterangan: string;
-}
-
-// Perencanaan Pembelajaran Mendalam (dahulu "Modul Ajar"). Kerangka: Panduan Pembelajaran Mendalam,
-// Kemendikdasmen: Identifikasi, Desain Pembelajaran, Pengalaman Belajar, Asesmen.
-interface TeachingModule {
-  id: string;
-  judulModul: string;
-  subjectId: string;
-  classId: string;
-  atpId: string;
-  tpId: string;
-  fase: 'E' | 'F';
-  tingkat: 'X' | 'XI' | 'XII';
-  semester: 'Ganjil' | 'Genap';
-  tahunAjaran: string;
-  alokasiWaktu: string; // ringkasan turunan dari JP x menit x pertemuan
-  // Identitas
-  bidangKeahlian: string;
-  programKeahlian: string;
-  konsentrasiKeahlian: string;
-  jpPerPertemuan: number;
-  menitPerJp: number;
-  jumlahPertemuan: number;
-  sistemPenjadwalan: string;
-  // 1. Identifikasi
-  idPesertaDidik: string;
-  idMateriPelajaran: string;
-  dimensiProfil: string[];
-  // 2. Desain Pembelajaran
-  capaianPembelajaran: string;
-  lintasDisiplin: string;
-  tujuanPembelajaran: string;
-  topikPembelajaran: string;
-  praktikPedagogis: string;
-  kemitraan: string;
-  lingkunganBudaya: string;
-  lingkunganRuangFisik: string;
-  lingkunganRuangVirtual: string;
-  pemanfaatanDigital: string;
-  // 3. Pengalaman Belajar
-  awalPrinsip: string[];
-  awalKegiatan: string;
-  memahamiPrinsip: string[];
-  memahamiKegiatan: string;
-  mengaplikasiPrinsip: string[];
-  mengaplikasiKegiatan: string;
-  merefleksiPrinsip: string[];
-  merefleksiKegiatan: string;
-  penutupPrinsip: string[];
-  penutupKegiatan: string;
-  // 4. Asesmen
-  asesmenAwal: string;
-  asesmenProses: string;
-  asesmenAkhir: string;
-  // Tambahan (di luar kerangka resmi)
-  mediaSumber: string;
-  remedialPengayaan: string;
-  // Sisa data format lama yang tidak punya padanan otomatis (mis. kegiatan inti): untuk disalin manual
-  catatanMigrasi: string;
-  schemaVersion: number;
-  status: 'Draft' | 'Final' | 'Arsip';
-  updatedAt: string;
-  // Field format lama (dipertahankan agar data lama tidak hilang)
-  kompetensiAwal?: string;
-  profilLulusan?: string;
-  pemahamanBermakna?: string;
-  pertanyaanPemantik?: string;
-  modelPembelajaran?: string;
-  pendahuluan?: string;
-  kegiatanInti?: string;
-  penutup?: string;
-  asesmenDiagnostik?: string;
-  asesmenFormatif?: string;
-  asesmenSumatif?: string;
-}
-
-interface Jobsheet {
-  id: string;
-  nomorJobsheet: string;
-  judulPekerjaan: string;
-  kategori: string;
-  subjectId: string;
-  fase: 'E' | 'F';
-  alokasiWaktu: string;
-  tujuanPraktik: string;
-  dasarTeori: string;
-  alatBahan: string;
-  apd: string;
-  keselamatanKerja: string;
-  langkahKerja: string;
-  tabelPengukuran: string;
-  pertanyaanEvaluasi: string;
-  driveUrl: string;
-  updatedAt: string;
-}
-
-interface TeachingJournal {
-  id: string;
-  tanggal: string;
-  jamKe: string;
-  classId: string;
-  subjectId: string;
-  atpId: string;
-  materi: string;
-  kegiatan: string;
-  hadir: number;
-  tidakHadir: number;
-  catatan: string;
-  tindakLanjut: string;
-}
-
-interface AttendanceRecord {
-  id: string;
-  tanggal: string;
-  classId: string;
-  studentId: string;
-  status: 'Hadir' | 'Izin' | 'Sakit' | 'Alpa';
-  keterangan: string;
-}
-
-interface Assessment {
-  id: string;
-  judul: string;
-  jenis: 'Diagnostik' | 'Formatif' | 'Sumatif' | 'Praktik Bengkel' | 'Proyek' | 'Sikap Kerja';
-  subjectId: string;
-  classId: string;
-  atpId: string;
-  tanggal: string;
-  bobot: number;
-  skorMaks: number;
-  kktp: number;
-  rubrikTsm: {
-    persiapanAlat: number;
-    penerapanK3: number;
-    prosedurKerja: number;
-    alatUkur: number;
-    hasilPekerjaan: number;
-    efisiensiWaktu: number;
-    kerapianArea: number;
-    pelaporan: number;
-  };
-}
-
-interface GradeRecord {
-  id: string;
-  assessmentId: string;
-  studentId: string;
-  nilai: number;
-  detailRubrik?: Record<string, number>;
-  catatan: string;
-}
-
-interface FollowUpRecord {
-  id: string;
-  studentId: string;
-  assessmentId: string;
-  atpId: string;
-  jenis: 'Remedial' | 'Pengayaan';
-  nilaiAwal: number;
-  program: string;
-  tanggalPelaksanaan: string;
-  nilaiAkhir: number;
-  catatan: string;
-}
-
-interface WorkspaceDatabase {
-  teacher: TeacherProfile;
-  calendar: CalendarEvent[];
-  classes: SchoolClass[];
-  students: Student[];
-  subjects: Subject[];
-  cps: LearningOutcome[];
-  cpAnalyses: CPAnalysis[];
-  tps: LearningObjective[];
-  atps: ATPItem[];
-  protas: ProtaItem[];
-  promes: PromesItem[];
-  modules: TeachingModule[];
-  jobsheets: Jobsheet[];
-  journals: TeachingJournal[];
-  attendances: AttendanceRecord[];
-  assessments: Assessment[];
-  grades: GradeRecord[];
-  followUps: FollowUpRecord[];
-  lastUpdated: string;
-  isDemoData?: boolean;
-}
-
-// ============================================================================
-// 3. UTILITAS & DATA AWAL / DATA DEMO TSM
-// ============================================================================
-const uid = (prefix = 'id') =>
-  `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-
-// Tanggal kalender (YYYY-MM-DD) menurut zona waktu aplikasi (Asia/Jakarta), BUKAN UTC.
-// toISOString() memakai UTC sehingga pukul 00.00-06.59 WIB akan menghasilkan tanggal kemarin.
-// Timestamp teknis (lastUpdated, sinkronisasi) tetap memakai ISO 8601 UTC.
-const calendarDateISO = (d: Date = new Date()): string => {
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: APP_CONFIG.timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(d);
-    const get = (t: string) => parts.find((x) => x.type === t)?.value || '';
-    const y = get('year');
-    const m = get('month');
-    const day = get('day');
-    if (y && m && day) return `${y}-${m}-${day}`;
-  } catch {
-    // Intl/zona waktu tidak tersedia: pakai tanggal lokal perangkat
-  }
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
-const todayISO = () => calendarDateISO();
-const currentMonthISO = () => todayISO().substring(0, 7);
-const formatTanggalID = (d: Date = new Date()): string =>
-  d.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: APP_CONFIG.timezone });
-const formatJamID = (d: Date = new Date()): string =>
-  d.toLocaleTimeString('id-ID', { timeZone: APP_CONFIG.timezone });
-
-const DEFAULT_SETTINGS: AppSettings = {
-  appsScriptUrl: APP_CONFIG.defaultAppsScriptUrl,
-  tahunAjaran: '2026/2027',
-  semester: 'Ganjil',
-  darkMode: false,
-  kktpDefault: 75,
-  autoSyncOnLoad: true,
-  onboardingCompleted: true,
-};
-
-const EMPTY_TEACHER: TeacherProfile = {
-  id: 'teacher-primary',
-  namaLengkap: 'Agung Eko Setiono',
-  gelarDepan: '',
-  gelarBelakang: 'S.Pd., Gr.',
-  nip: '',
-  nuptk: '',
-  pangkatGolongan: '',
-  jabatan: 'Guru Produktif Teknik Sepeda Motor',
-  namaSekolah: APP_CONFIG.schoolDefault.namaSekolah,
-  npsn: APP_CONFIG.schoolDefault.npsn,
-  alamatSekolah: APP_CONFIG.schoolDefault.alamat,
-  teleponSekolah: APP_CONFIG.schoolDefault.telepon,
-  email: '',
-  noHp: '',
-  fotoUrl: '',
-  mataPelajaran: 'Konsentrasi Keahlian Teknik Sepeda Motor',
-  konsentrasiKeahlian: 'Teknik Sepeda Motor (TSM)',
-  tahunAjaran: '2026/2027',
-  kepalaSekolah: APP_CONFIG.schoolDefault.kepalaSekolah,
-  nipKepalaSekolah: APP_CONFIG.schoolDefault.nipKepalaSekolah,
-};
-
-const createEmptyDatabase = (): WorkspaceDatabase => ({
-  teacher: { ...EMPTY_TEACHER },
-  calendar: [],
-  classes: [],
-  students: [],
-  subjects: [],
-  cps: [],
-  cpAnalyses: [],
-  tps: [],
-  atps: [],
-  protas: [],
-  promes: [],
-  modules: [],
-  jobsheets: [],
-  journals: [],
-  attendances: [],
-  assessments: [],
-  grades: [],
-  followUps: [],
-  lastUpdated: new Date().toISOString(),
-  isDemoData: false,
-});
-
-const createDemoDatabase = (): WorkspaceDatabase => {
-  const cls1 = 'cls-xi-tsm-1';
-  const cls2 = 'cls-xi-tsm-2';
-  const sub1 = 'sub-tsm-engine';
-  const sub2 = 'sub-tsm-kelistrikan';
-  const cp1 = 'cp-tsm-01';
-  const cp2 = 'cp-tsm-02';
-  const an1 = 'an-tsm-01';
-  const an2 = 'an-tsm-02';
-  const an3 = 'an-tsm-03';
-  const tp1 = 'tp-tsm-01';
-  const tp2 = 'tp-tsm-02';
-  const tp3 = 'tp-tsm-03';
-  const atp1 = 'atp-tsm-01';
-  const atp2 = 'atp-tsm-02';
-  const atp3 = 'atp-tsm-03';
-  const asm1 = 'asm-tsm-01';
-  const asm2 = 'asm-tsm-02';
-
-  const students: Student[] = [
-    { id: 'std-01', nis: '241001', nisn: '0081234501', namaLengkap: 'Ahmad Fauzi Pratama', jenisKelamin: 'L', classId: cls1, statusAktif: 'Aktif', keterangan: 'DEMO' },
-    { id: 'std-02', nis: '241002', nisn: '0081234502', namaLengkap: 'Bagas Saputra', jenisKelamin: 'L', classId: cls1, statusAktif: 'Aktif', keterangan: 'DEMO' },
-    { id: 'std-03', nis: '241003', nisn: '0081234503', namaLengkap: 'Dimas Adi Nugroho', jenisKelamin: 'L', classId: cls1, statusAktif: 'Aktif', keterangan: 'DEMO' },
-    { id: 'std-04', nis: '241004', nisn: '0081234504', namaLengkap: 'Eka Wahyu Ramadhan', jenisKelamin: 'L', classId: cls1, statusAktif: 'Aktif', keterangan: 'DEMO' },
-    { id: 'std-05', nis: '241005', nisn: '0081234505', namaLengkap: 'Fajar Sidik Kurniawan', jenisKelamin: 'L', classId: cls1, statusAktif: 'Aktif', keterangan: 'DEMO' },
-    { id: 'std-06', nis: '241006', nisn: '0081234506', namaLengkap: 'Galih Permana Putra', jenisKelamin: 'L', classId: cls2, statusAktif: 'Aktif', keterangan: 'DEMO' },
-    { id: 'std-07', nis: '241007', nisn: '0081234507', namaLengkap: 'Hendra Wijaya', jenisKelamin: 'L', classId: cls2, statusAktif: 'Aktif', keterangan: 'DEMO' },
-    { id: 'std-08', nis: '241008', nisn: '0081234508', namaLengkap: 'Nadia Putri Rahmawati', jenisKelamin: 'P', classId: cls2, statusAktif: 'Aktif', keterangan: 'DEMO' },
-  ];
-
-  return {
-    teacher: { ...EMPTY_TEACHER },
-    classes: [
-      { id: cls1, namaKelas: 'XI TSM 1', fase: 'F', tingkat: 'XI', tahunAjaran: '2026/2027', semester: 'Ganjil', waliKelas: 'Agung Eko Setiono, S.Pd., Gr.' },
-      { id: cls2, namaKelas: 'XI TSM 2', fase: 'F', tingkat: 'XI', tahunAjaran: '2026/2027', semester: 'Ganjil', waliKelas: 'Dra. Siti Aminah' },
-    ],
-    students,
-    subjects: [
-      {
-        id: sub1,
-        namaMapel: 'Perawatan dan Perbaikan Engine Sepeda Motor',
-        kelompok: 'Kejuruan - Konsentrasi Keahlian',
-        programKeahlian: 'Teknik Otomotif',
-        konsentrasiKeahlian: 'Teknik Sepeda Motor',
-        fase: 'F',
-        tingkat: 'XI',
-        jumlahJp: 108,
-        tahunAjaran: '2026/2027',
-        semester: 'Ganjil',
-        keterangan: '[DEMO] Mata pelajaran produktif bengkel engine TSM',
-      },
-      {
-        id: sub2,
-        namaMapel: 'Sistem Kelistrikan dan Injeksi (PGM-FI / FI)',
-        kelompok: 'Kejuruan - Konsentrasi Keahlian',
-        programKeahlian: 'Teknik Otomotif',
-        konsentrasiKeahlian: 'Teknik Sepeda Motor',
-        fase: 'F',
-        tingkat: 'XI',
-        jumlahJp: 72,
-        tahunAjaran: '2026/2027',
-        semester: 'Ganjil',
-        keterangan: '[DEMO] Diagnostik sensor & aktuator injeksi sepeda motor',
-      },
-    ],
-    cps: [
-      {
-        id: cp1,
-        subjectId: sub1,
-        fase: 'F',
-        elemen: 'Perawatan dan Perbaikan Engine Sepeda Motor',
-        deskripsiCp: '[CONTOH DEMO — Silakan ganti dengan teks resmi Keputusan Kepala BSKAP terbaru] Pada akhir fase F, peserta didik mampu mendiagnosis gangguan atau kerusakan pada engine sepeda motor meliputi komponen utama engine, sistem pelumasan, sistem pendinginan, sistem bahan bakar, serta melakukan tindakan perawatan dan perbaikan sesuai SOP buku pedoman reparasi (BPR).',
-        tahunDokumen: '2025',
-        sumberDokumen: 'Contoh Input Guru (Sesuaikan dengan BSKAP Kemendikdasmen)',
-        statusAktif: true,
-      },
-      {
-        id: cp2,
-        subjectId: sub2,
-        fase: 'F',
-        elemen: 'Perawatan dan Perbaikan Sistem Kelistrikan Sepeda Motor',
-        deskripsiCp: '[CONTOH DEMO] Pada akhir fase F, peserta didik mampu mendiagnosis gangguan pada sistem pengapian, sistem pengisian, sistem starter, sistem penerangan, dan sistem manajemen engine (EMS/Injeksi) menggunakan diagnostic scanner dan multitester.',
-        tahunDokumen: '2025',
-        sumberDokumen: 'Contoh Input Guru (Sesuaikan dengan BSKAP Kemendikdasmen)',
-        statusAktif: true,
-      },
-    ],
-    cpAnalyses: [
-      {
-        id: an1,
-        cpId: cp1,
-        subjectId: sub1,
-        fase: 'F',
-        elemen: 'Perawatan dan Perbaikan Engine Sepeda Motor',
-        kompetensi: 'Mendiagnosis gangguan, melakukan perawatan berkala, dan memperbaiki komponen mekanisme katup serta kepala silinder',
-        lingkupMateri: 'Mekanisme katup (SOHC/DOHC), celah katup, kompresi silinder, sistem pelumasan & pendinginan',
-        kataKerjaOperasional: 'Memeriksa, Mengukur, Menyetel, Mendiagnosis, Memperbaiki',
-        buktiKetercapaian: 'Peserta didik mampu menyetel celah katup dengan feeler gauge sesuai spesifikasi BPR dan menghasilkan tekanan kompresi standar.',
-        kebutuhanPraktik: 'Unit sepeda motor sport/cub 4-tak, feeler gauge, kunci T, kunci momen, compression tester, BPR Honda/Yamaha',
-        aspekK3: 'Wearpack, sepatu safety, ventilasi gas buang (exhaust extractor), penampungan oli bekas',
-        keterangan: '[DEMO]',
-      },
-      {
-        id: an2,
-        cpId: cp2,
-        subjectId: sub2,
-        fase: 'F',
-        elemen: 'Perawatan dan Perbaikan Sistem Kelistrikan Sepeda Motor',
-        kompetensi: 'Mendiagnosis gangguan sistem pengapian, pengisian, starter, dan manajemen engine (EMS/injeksi)',
-        lingkupMateri: 'Sensor TP, EOT, O2, kode kedipan MIL, dan diagnostic scanner',
-        kataKerjaOperasional: 'Mendiagnosis, Membaca, Mengukur',
-        buktiKetercapaian: 'Peserta didik mampu membaca kode MIL dan parameter sensor menggunakan diagnostic scanner.',
-        kebutuhanPraktik: 'Diagnostic scanner, multitester, unit sepeda motor injeksi',
-        aspekK3: 'Hindari hubungan singkat baterai, gunakan sarung tangan, pastikan ventilasi',
-        keterangan: '[DEMO]',
-      },
-      {
-        id: an3,
-        cpId: cp1,
-        subjectId: sub1,
-        fase: 'F',
-        elemen: 'Perawatan dan Perbaikan Engine Sepeda Motor',
-        kompetensi: 'Memeriksa dan merawat sistem pelumasan serta sistem pendinginan engine',
-        lingkupMateri: 'Pompa oli, filter oli, radiator, thermostat (contoh baris yang belum dirumuskan TP-nya)',
-        kataKerjaOperasional: 'Memeriksa, Merawat',
-        buktiKetercapaian: '',
-        kebutuhanPraktik: 'Unit sepeda motor, wadah oli bekas',
-        aspekK3: 'Penampungan oli bekas, sarung tangan',
-        keterangan: '[DEMO]',
-      },
-    ],
-    tps: [
-      {
-        id: tp1,
-        subjectId: sub1,
-        fase: 'F',
-        tingkat: 'XI',
-        elemen: 'Perawatan dan Perbaikan Engine Sepeda Motor',
-        analysisIds: [an1],
-        kodeTp: 'TP.11.1',
-        rumusan: 'Menerapkan prosedur K3LH, penggunaan SST, dan pembacaan Buku Pedoman Reparasi (BPR) pada area bengkel TSM.',
-        konteks: '',
-        keterangan: '[DEMO]',
-      },
-      {
-        id: tp2,
-        subjectId: sub1,
-        fase: 'F',
-        tingkat: 'XI',
-        elemen: 'Perawatan dan Perbaikan Engine Sepeda Motor',
-        analysisIds: [an1],
-        kodeTp: 'TP.11.2',
-        rumusan: 'Melakukan pemeriksaan, pengukuran celah katup, dan penyetelan mekanisme katup sepeda motor 4 langkah sesuai standar pabrikan.',
-        konteks: '',
-        keterangan: '[DEMO]',
-      },
-      {
-        id: tp3,
-        subjectId: sub2,
-        fase: 'F',
-        tingkat: 'XI',
-        elemen: 'Perawatan dan Perbaikan Sistem Kelistrikan Sepeda Motor',
-        analysisIds: [an2],
-        kodeTp: 'TP.11.1',
-        rumusan: 'Mendiagnosis kode kedipan MIL (Malfunction Indicator Lamp) dan membaca parameter sensor menggunakan diagnostic scanner.',
-        konteks: '',
-        keterangan: '[DEMO]',
-      },
-    ],
-    atps: [
-      {
-        id: atp1,
-        subjectId: sub1,
-        analysisId: an1,
-        tpId: tp1,
-        tingkat: 'XI',
-        fase: 'F',
-        tahunAjaran: '2026/2027',
-        semester: 'Ganjil',
-        elemen: 'Perawatan dan Perbaikan Engine Sepeda Motor',
-        kodeTp: 'TP.11.1',
-        tujuanPembelajaran: 'Menerapkan prosedur K3LH, penggunaan SST, dan pembacaan Buku Pedoman Reparasi (BPR) pada area bengkel TSM.',
-        kompetensi: 'Menerapkan K3LH dan pembacaan BPR',
-        lingkupMateri: 'K3 Bengkel, SST, Alat Ukur Mekanik',
-        urutan: 1,
-        alokasiJp: 12,
-        keterangan: '[DEMO]',
-      },
-      {
-        id: atp2,
-        subjectId: sub1,
-        analysisId: an1,
-        tpId: tp2,
-        tingkat: 'XI',
-        fase: 'F',
-        tahunAjaran: '2026/2027',
-        semester: 'Ganjil',
-        elemen: 'Perawatan dan Perbaikan Engine Sepeda Motor',
-        kodeTp: 'TP.11.2',
-        tujuanPembelajaran: 'Melakukan pemeriksaan, pengukuran celah katup, dan penyetelan mekanisme katup sepeda motor 4 langkah sesuai standar pabrikan.',
-        kompetensi: 'Memeriksa dan menyetel mekanisme katup',
-        lingkupMateri: 'Kepala Silinder & Mekanisme Katup',
-        urutan: 2,
-        alokasiJp: 18,
-        keterangan: '[DEMO]',
-      },
-      {
-        id: atp3,
-        subjectId: sub2,
-        analysisId: an2,
-        tpId: tp3,
-        tingkat: 'XI',
-        fase: 'F',
-        tahunAjaran: '2026/2027',
-        semester: 'Ganjil',
-        elemen: 'Perawatan dan Perbaikan Sistem Kelistrikan Sepeda Motor',
-        kodeTp: 'TP.11.1',
-        tujuanPembelajaran: 'Mendiagnosis kode kedipan MIL (Malfunction Indicator Lamp) dan membaca parameter sensor menggunakan diagnostic scanner.',
-        kompetensi: 'Mendiagnosis sistem injeksi elektronik',
-        lingkupMateri: 'Sensor TP, EOT, O2, dan Diagnostic Scanner',
-        urutan: 3,
-        alokasiJp: 18,
-        keterangan: '[DEMO]',
-      },
-    ],
-    protas: [
-      { id: 'prota-1', subjectId: sub1, atpId: atp1, fase: 'F', tingkat: 'XI', tahunAjaran: '2026/2027', semester: 'Ganjil', bulan: 'Juli', alokasiJp: 12, keterangan: 'Minggu 3-4 Juli' },
-      { id: 'prota-2', subjectId: sub1, atpId: atp2, fase: 'F', tingkat: 'XI', tahunAjaran: '2026/2027', semester: 'Ganjil', bulan: 'Agustus', alokasiJp: 18, keterangan: 'Praktik Bengkel Blok 1' },
-      { id: 'prota-3', subjectId: sub2, atpId: atp3, fase: 'F', tingkat: 'XI', tahunAjaran: '2026/2027', semester: 'Ganjil', bulan: 'September', alokasiJp: 18, keterangan: 'Praktik Scanner FI' },
-    ],
-    promes: [
-      { id: 'prm-1', protaId: 'prota-1', subjectId: sub1, atpId: atp1, semester: 'Ganjil', bulan: 'Juli', mingguKe: 3, jp: 6, jenisMinggu: 'Efektif', keterangan: 'Pengenalan K3 & BPR' },
-      { id: 'prm-2', protaId: 'prota-1', subjectId: sub1, atpId: atp1, semester: 'Ganjil', bulan: 'Juli', mingguKe: 4, jp: 6, jenisMinggu: 'Efektif', keterangan: 'Kalibrasi Jangka Sorong & Mikrometer' },
-      { id: 'prm-3', protaId: 'prota-2', subjectId: sub1, atpId: atp2, semester: 'Ganjil', bulan: 'Agustus', mingguKe: 1, jp: 6, jenisMinggu: 'Efektif', keterangan: 'Pembongkaran Cover Head' },
-      { id: 'prm-4', protaId: 'prota-2', subjectId: sub1, atpId: atp2, semester: 'Ganjil', bulan: 'Agustus', mingguKe: 2, jp: 6, jenisMinggu: 'Efektif', keterangan: 'Penyetelan Celah Katup IN/EX' },
-      { id: 'prm-5', protaId: 'prota-2', subjectId: sub1, atpId: atp2, semester: 'Ganjil', bulan: 'Agustus', mingguKe: 3, jp: 6, jenisMinggu: 'Asesmen', keterangan: 'Uji Praktik Penyetelan Katup' },
-    ],
-    modules: [
-      {
-        id: 'mod-01',
-        judulModul: 'Penyetelan Celah Katup dan Pemeriksaan Tekanan Kompresi',
-        subjectId: sub1,
-        classId: cls1,
-        atpId: atp2,
-        tpId: tp2,
-        fase: 'F',
-        tingkat: 'XI',
-        semester: 'Ganjil',
-        tahunAjaran: '2026/2027',
-        alokasiWaktu: '3 Pertemuan (18 JP x 45 Menit)',
-        bidangKeahlian: 'Teknologi Manufaktur dan Rekayasa',
-        programKeahlian: 'Teknik Otomotif',
-        konsentrasiKeahlian: 'Teknik Sepeda Motor',
-        jpPerPertemuan: 6,
-        menitPerJp: 45,
-        jumlahPertemuan: 3,
-        sistemPenjadwalan: 'Blok',
-        idPesertaDidik: 'Peserta didik sudah mengenal siklus motor 4 langkah dan penggunaan alat ukur dasar, tetapi kemampuan membaca skala feeler gauge dan menentukan posisi TMA masih bervariasi. Sebagian besar menunjukkan minat tinggi pada praktik langsung di bengkel.',
-        idMateriPelajaran: 'Materi bersifat prosedural dan aplikatif: pengetahuan esensial (mekanisme katup dan siklus 4 langkah), aplikatif (pengukuran dan penyetelan celah katup), serta nilai dan karakter (disiplin K3LH dan budaya kerja 5R). Tingkat kesulitan sedang dan tersusun berjenjang dari konsep ke praktik.',
-        dimensiProfil: ['Penalaran Kritis', 'Kolaborasi', 'Kemandirian', 'Kesehatan'],
-        capaianPembelajaran: '[CONTOH DEMO — Silakan ganti dengan teks resmi Keputusan Kepala BSKAP terbaru] Pada akhir fase F, peserta didik mampu mendiagnosis gangguan atau kerusakan pada engine sepeda motor meliputi komponen utama engine, sistem pelumasan, sistem pendinginan, sistem bahan bakar, serta melakukan tindakan perawatan dan perbaikan sesuai SOP buku pedoman reparasi (BPR).',
-        lintasDisiplin: 'Matematika (satuan dan ketelitian pengukuran), Fisika (termodinamika motor bakar), Bahasa Inggris teknik (membaca BPR).',
-        tujuanPembelajaran: 'Melakukan pemeriksaan, pengukuran celah katup, dan penyetelan mekanisme katup sepeda motor 4 langkah sesuai standar pabrikan.',
-        topikPembelajaran: 'Penyetelan celah katup pada sepeda motor 4 langkah',
-        praktikPedagogis: 'Pembelajaran Berbasis Proyek (PjBL) dengan pendekatan Teaching Factory; demonstrasi, praktik terbimbing, dan diskusi kelompok kecil.',
-        kemitraan: 'Instruktur bengkel resmi/dealer sepeda motor (DUDI) sebagai narasumber tamu; kolaborasi antar guru produktif.',
-        lingkunganBudaya: 'Budaya kerja industri: disiplin K3LH, 5R, saling mengingatkan, aman bertanya, dan menghargai kerja tim.',
-        lingkunganRuangFisik: 'Bengkel TSM (stall unit praktik) dan ruang kelas untuk teori singkat.',
-        lingkunganRuangVirtual: 'Kelas daring (LMS) untuk BPR digital, video valve timing, dan jurnal refleksi.',
-        pemanfaatanDigital: 'Video animasi valve timing, BPR digital, kuis formatif daring, portofolio digital hasil praktik.',
-        awalPrinsip: ['Berkesadaran', 'Bermakna'],
-        awalKegiatan: '1. Salam, doa bersama, pemeriksaan APD (wearpack dan safety shoes), dan safety briefing.\n2. Video singkat perbandingan suara mesin dengan celah katup normal dan tidak normal.\n3. Pertanyaan pemantik: Mengapa mesin berisik di kepala silinder saat panas, atau sulit hidup saat dingin?\n4. Penyampaian tujuan pembelajaran dan kaitannya dengan pekerjaan mekanik di bengkel.',
-        memahamiPrinsip: ['Berkesadaran', 'Bermakna'],
-        memahamiKegiatan: '1. Peserta didik membaca BPR untuk menemukan spesifikasi celah katup IN/EX dan prosedur penyetelan.\n2. Diskusi kelompok tentang pengaruh celah katup terhadap tenaga, konsumsi bahan bakar, dan umur komponen.\n3. Membuat peta konsep mekanisme katup dan siklus 4 langkah.',
-        mengaplikasiPrinsip: ['Bermakna', 'Menggembirakan'],
-        mengaplikasiKegiatan: '1. Menentukan posisi TMA langkah kompresi pada unit praktik.\n2. Mengukur dan menyetel celah katup dengan feeler gauge sesuai standar, bekerja berpasangan dengan pembagian peran.\n3. Menghidupkan mesin, memeriksa kebocoran oli, dan mencatat hasil pada Jobsheet.\n4. Proyek mini: mendiagnosis unit dengan keluhan suara berisik dan menyusun rekomendasi perbaikan.',
-        merefleksiPrinsip: ['Berkesadaran', 'Bermakna'],
-        merefleksiKegiatan: '1. Presentasi hasil praktik dan umpan balik dari teman, guru, dan instruktur tamu.\n2. Jurnal refleksi individu: kendala saat mencari posisi TMA dan strategi memperbaikinya.\n3. Penilaian diri terhadap pencapaian tujuan pembelajaran dan rencana tindak lanjut.',
-        penutupPrinsip: ['Berkesadaran'],
-        penutupKegiatan: '1. Guru dan peserta didik menyimpulkan pembelajaran.\n2. Penerapan 5R pada stall dan tool caddy.\n3. Merencanakan praktik berikutnya dan menghargai pencapaian peserta didik.',
-        asesmenAwal: 'Kuis singkat 5 soal tentang siklus 4 langkah dan pembacaan skala feeler gauge; pertanyaan diagnostik lisan.',
-        asesmenProses: 'Observasi sikap kerja K3LH dan kerja sama, umpan balik formatif saat praktik, peta konsep, serta lembar kerja Jobsheet.',
-        asesmenAkhir: 'Uji kinerja individu penyetelan celah katup (maks. 25 menit, toleransi +/- 0,02 mm), jurnal refleksi, dan tes tertulis singkat.',
-        mediaSumber: 'Unit sepeda motor Honda Supra X 125 / Beat FI, BPR resmi, feeler gauge, kunci penyetel katup, video animasi valve timing.',
-        remedialPengayaan: 'Remedial: pendampingan ulang pembacaan tanda TOP magnet dan feeler gauge. Pengayaan: penyetelan katup tipe shim (DOHC).',
-        catatanMigrasi: '',
-        schemaVersion: 2,
-        status: 'Final',
-        updatedAt: todayISO(),
-      },
-    ],
-    jobsheets: [
-      {
-        id: 'js-01',
-        nomorJobsheet: 'JS-TSM-XI-01',
-        judulPekerjaan: 'Pemeriksaan dan Penyetelan Celah Katup (Valve Clearance)',
-        kategori: 'Dasar mesin sepeda motor',
-        subjectId: sub1,
-        fase: 'F',
-        alokasiWaktu: '6 JP (270 Menit)',
-        tujuanPraktik: '1. Peserta didik mampu menentukan posisi TMA (Top Dead Center) langkah kompresi dengan tepat.\n2. Peserta didik mampu mengukur dan menyetel celah katup IN dan EX sesuai spesifikasi BPR.\n3. Peserta didik mampu menerapkan prosedur K3 dan budaya kerja 5R di bengkel TSM.',
-        dasarTeori: 'Celah katup (valve clearance) diperlukan untuk mengkompensasi pemuaian batang katup akibat panas pembakaran. Celah terlalu rapat menyebabkan katup tidak menutup sempurna (kompresi bocor), sedangkan celah terlalu renggang menimbulkan suara berisik dan mengurangi durasi bukaan katup.',
-        alatBahan: 'Alat: Tool set, Kunci T 8/10/14/17, Kunci L penyetel katup, Feeler gauge, Obeng min/plus, Fender cover.\nBahan: 1 Unit Sepeda Motor 4-Tak, Kain majun, BPR.',
-        apd: 'Wearpack bengkel, Sepatu safety anti-slip, Sarung tangan mekanik.',
-        keselamatanKerja: '1. Pastikan mesin dalam keadaan dingin (< 35°C) sebelum menyetel katup.\n2. Pasang selang pembuangan gas buang (exhaust duct) saat menghidupkan mesin.\n3. Letakkan baut/mur pada magnetic tray agar tidak hilang.',
-        langkahKerja: '1. Tempatkan sepeda motor pada bike lift dengan standar tengah.\n2. Lepas cover body yang menghalangi tutup kepala silinder dan lubang intip magnet.\n3. Putar poros engkol berlawanan arah jarum jam hingga tanda "T" pada flywheel sejajar dengan tanda indeks pada crankcase (pastikan kedua rocker arm bebas).\n4. Ukur celah katup IN dan EX menggunakan feeler gauge sebelum penyetelan.\n5. Kendurkan mur pengunci, putar sekrup penyetel hingga feeler gauge terasa seret ringan, lalu kencangkan mur pengunci.\n6. Periksa ulang celah katup setelah pengencangan.\n7. Pasang kembali seluruh komponen dan uji hidup mesin.',
-        tabelPengukuran: 'Katup Masuk (IN): Standar = 0.10 ± 0.02 mm | Hasil Awal = .... mm | Hasil Akhir = .... mm | Kesimpulan = Baik / Perlu Setel\nKatup Buang (EX): Standar = 0.12 ± 0.02 mm | Hasil Awal = .... mm | Hasil Akhir = .... mm | Kesimpulan = Baik / Perlu Setel',
-        pertanyaanEvaluasi: '1. Bagaimana cara membedakan posisi TMA langkah kompresi dengan TMA langkah buang?\n2. Apa dampak teknis apabila celah katup EX disetel terlalu rapat?',
-        driveUrl: '',
-        updatedAt: todayISO(),
-      },
-    ],
-    journals: [
-      {
-        id: 'jrn-01',
-        tanggal: todayISO(),
-        jamKe: '1 - 6',
-        classId: cls1,
-        subjectId: sub1,
-        atpId: atp2,
-        materi: 'Praktik Penyetelan Celah Katup Motor 4-Tak (Jobsheet JS-TSM-XI-01)',
-        kegiatan: 'Safety briefing, demonstrasi penentuan posisi TMA kompresi, praktik kelompok 2 siswa per bike lift, pengujian suara mesin dan evaluasi.',
-        hadir: 5,
-        tidakHadir: 0,
-        catatan: 'Seluruh siswa XI TSM 1 antusias. Kelompok 2 sempat keliru posisi TMA langkah buang namun berhasil diperbaiki.',
-        tindakLanjut: 'Lanjutkan minggu depan ke pengukuran tekanan kompresi silinder.',
-      },
-    ],
-    attendances: [
-      { id: 'att-1', tanggal: todayISO(), classId: cls1, studentId: 'std-01', status: 'Hadir', keterangan: '' },
-      { id: 'att-2', tanggal: todayISO(), classId: cls1, studentId: 'std-02', status: 'Hadir', keterangan: '' },
-      { id: 'att-3', tanggal: todayISO(), classId: cls1, studentId: 'std-03', status: 'Hadir', keterangan: '' },
-      { id: 'att-4', tanggal: todayISO(), classId: cls1, studentId: 'std-04', status: 'Hadir', keterangan: '' },
-      { id: 'att-5', tanggal: todayISO(), classId: cls1, studentId: 'std-05', status: 'Hadir', keterangan: '' },
-    ],
-    assessments: [
-      {
-        id: asm1,
-        judul: 'Uji Praktik Penyetelan Katup & K3 Bengkel',
-        jenis: 'Praktik Bengkel',
-        subjectId: sub1,
-        classId: cls1,
-        atpId: atp2,
-        tanggal: todayISO(),
-        bobot: 40,
-        skorMaks: 100,
-        kktp: 75,
-        rubrikTsm: {
-          persiapanAlat: 10,
-          penerapanK3: 15,
-          prosedurKerja: 20,
-          alatUkur: 15,
-          hasilPekerjaan: 20,
-          efisiensiWaktu: 10,
-          kerapianArea: 5,
-          pelaporan: 5,
-        },
-      },
-      {
-        id: asm2,
-        judul: 'Asesmen Formatif Teori Mekanisme Katup',
-        jenis: 'Formatif',
-        subjectId: sub1,
-        classId: cls1,
-        atpId: atp2,
-        tanggal: todayISO(),
-        bobot: 30,
-        skorMaks: 100,
-        kktp: 75,
-        rubrikTsm: {
-          persiapanAlat: 10,
-          penerapanK3: 15,
-          prosedurKerja: 20,
-          alatUkur: 15,
-          hasilPekerjaan: 20,
-          efisiensiWaktu: 10,
-          kerapianArea: 5,
-          pelaporan: 5,
-        },
-      },
-    ],
-    grades: [
-      { id: 'grd-1', assessmentId: asm1, studentId: 'std-01', nilai: 88, catatan: 'Sangat teliti menggunakan feeler gauge' },
-      { id: 'grd-2', assessmentId: asm1, studentId: 'std-02', nilai: 82, catatan: 'Prosedur sesuai BPR' },
-      { id: 'grd-3', assessmentId: asm1, studentId: 'std-03', nilai: 70, catatan: 'Perlu bimbingan menentukan TMA kompresi' },
-      { id: 'grd-4', assessmentId: asm1, studentId: 'std-04', nilai: 92, catatan: 'Cepat, presisi, dan rapi 5R' },
-      { id: 'grd-5', assessmentId: asm1, studentId: 'std-05', nilai: 78, catatan: 'Tuntas dengan baik' },
-      { id: 'grd-6', assessmentId: asm2, studentId: 'std-01', nilai: 85, catatan: '' },
-      { id: 'grd-7', assessmentId: asm2, studentId: 'std-02', nilai: 80, catatan: '' },
-      { id: 'grd-8', assessmentId: asm2, studentId: 'std-03', nilai: 72, catatan: '' },
-      { id: 'grd-9', assessmentId: asm2, studentId: 'std-04', nilai: 90, catatan: '' },
-      { id: 'grd-10', assessmentId: asm2, studentId: 'std-05', nilai: 76, catatan: '' },
-    ],
-    followUps: [
-      {
-        id: 'fu-01',
-        studentId: 'std-03',
-        assessmentId: asm1,
-        atpId: atp2,
-        jenis: 'Remedial',
-        nilaiAwal: 70,
-        program: 'Praktik terbimbing penentuan tanda TOP flywheel & pengukuran feeler gauge pada unit trainer Supra X 125',
-        tanggalPelaksanaan: todayISO(),
-        nilaiAkhir: 80,
-        catatan: 'Sudah tuntas setelah bimbingan praktik individu.',
-      },
-    ],
-    calendar: [
-      { id: 'cal-1', tanggalMulai: '2026-07-13', tanggalSelesai: '2026-07-13', judul: 'Awal Tahun Ajaran 2026/2027', kategori: 'Hari Efektif', semester: 'Ganjil', keterangan: 'Hari pertama masuk sekolah' },
-      { id: 'cal-2', tanggalMulai: '2026-08-17', tanggalSelesai: '2026-08-17', judul: 'HUT Kemerdekaan RI ke-81', kategori: 'Libur Nasional', semester: 'Ganjil', keterangan: 'Upacara bendera & libur nasional' },
-      { id: 'cal-3', tanggalMulai: '2026-09-21', tanggalSelesai: '2026-09-25', judul: 'Asesmen Tengah Semester (ATS) Ganjil', kategori: 'Asesmen', semester: 'Ganjil', keterangan: 'Ujian teori & praktik bengkel TSM' },
-      { id: 'cal-4', tanggalMulai: '2026-10-12', tanggalSelesai: '2026-10-16', judul: 'Kunjungan Industri & Sinkronisasi Kurikulum Astra Honda', kategori: 'Kegiatan Industri', semester: 'Ganjil', keterangan: 'Program kelas industri TSM' },
-      { id: 'cal-5', tanggalMulai: '2026-11-30', tanggalSelesai: '2026-12-05', judul: 'Asesmen Sumatif Akhir Semester (ASAS)', kategori: 'Asesmen', semester: 'Ganjil', keterangan: 'Penilaian akhir semester ganjil' },
-    ],
-    lastUpdated: new Date().toISOString(),
-    isDemoData: true,
-  };
-};
-
-// ============================================================================
-// 4. APPLICATION / API LAYER (apiService.ts)
-// ============================================================================
-// Kode respons standar dari backend Apps Script v2 (lihat Google_App_Script.gs)
-type CloudCode =
-  | 'OK'
-  | 'EMPTY'
-  | 'AUTH_FAILED'
-  | 'TOKEN_NOT_CONFIGURED'
-  | 'CONFLICT'
-  | 'EMPTY_PAYLOAD'
-  | 'SERVER_CORRUPT'
-  | 'BUSY'
-  | 'NOT_CONFIGURED'
-  | 'NETWORK'
-  | 'TIMEOUT'
-  | 'INVALID_RESPONSE'
-  | 'INVALID_REQUEST'
-  | 'METHOD_NOT_ALLOWED'
-  | 'LOGIN_FAILED'
-  | 'LOCKED'
-  | 'CREDENTIALS_NOT_CONFIGURED'
-  | 'WEAK_PASSWORD'
-  | 'SERVER_ERROR';
-
-interface CloudResponse {
-  success: boolean;
-  code: CloudCode;
-  message: string;
-  data?: any;
-  version?: number;
-  updatedAt?: string;
-  currentVersion?: number;
-  token?: string;
-  expiresAt?: number;
-  email?: string;
-}
-
-const DATA_COLLECTIONS = [
-  'calendar', 'classes', 'students', 'subjects', 'cps', 'cpAnalyses', 'atps',
-  'protas', 'promes', 'modules', 'jobsheets', 'journals', 'attendances',
-  'assessments', 'grades', 'followUps', 'tps',
-] as const;
-
-// Apakah database berisi data pengguna (bukan sekadar kerangka kosong)?
-const hasUserData = (d: WorkspaceDatabase): boolean =>
-  DATA_COLLECTIONS.some((k) => Array.isArray((d as any)[k]) && (d as any)[k].length > 0);
-
-// ---- Alur kurikulum: TP terpisah dari ATP ------------------------------------
-const tingkatNumber = (t: 'X' | 'XI' | 'XII'): number => (t === 'X' ? 10 : t === 'XI' ? 11 : 12);
-
-const inferTingkat = (kodeTp: string, fase: 'E' | 'F'): 'X' | 'XI' | 'XII' => {
-  const m = /^TP\.(\d{2})\./i.exec(kodeTp || '');
-  if (m && m[1] === '10') return 'X';
-  if (m && m[1] === '11') return 'XI';
-  if (m && m[1] === '12') return 'XII';
-  return fase === 'E' ? 'X' : 'XI';
-};
-
-// Data lama: tiap ATP yang belum punya TP sumber dibuatkan TP-nya. Id TP diturunkan dari id ATP
-// sehingga hasil migrasi SAMA di setiap perangkat (tidak menimbulkan konflik sinkronisasi) dan
-// aman dijalankan berulang kali.
-const migrateLearningObjectives = (d: any): any => {
-  const tps: LearningObjective[] = Array.isArray(d.tps) ? d.tps : [];
-  const atps: ATPItem[] = Array.isArray(d.atps) ? d.atps : [];
-  const analyses: CPAnalysis[] = Array.isArray(d.cpAnalyses) ? d.cpAnalyses : [];
-  const hasTp = (id?: string) => !!id && tps.some((t) => t.id === id);
-  if (atps.every((a) => hasTp(a.tpId) && a.tingkat)) return d;
-
-  const nextTps = [...tps];
-  const nextAtps = atps.map((a) => {
-    const tingkat = a.tingkat || inferTingkat(a.kodeTp, a.fase);
-    const an = analyses.find((x) => x.id === a.analysisId && x.subjectId === a.subjectId);
-    const tpId = a.tpId || `tp-from-${a.id}`;
-    if (!nextTps.some((t) => t.id === tpId)) {
-      nextTps.push({
-        id: tpId,
-        subjectId: a.subjectId,
-        fase: a.fase,
-        tingkat,
-        elemen: a.elemen,
-        analysisIds: an ? [an.id] : [],
-        kodeTp: a.kodeTp,
-        rumusan: a.tujuanPembelajaran,
-        konteks: '',
-        keterangan: a.keterangan || '',
-      });
-    }
-    return { ...a, tpId, tingkat, analysisId: an ? a.analysisId : '' };
-  });
-  return { ...d, tps: nextTps, atps: nextAtps };
-};
-
-// ---- Perencanaan Pembelajaran Mendalam -----------------------------------------
-const DIMENSI_PROFIL = [
-  'Keimanan dan Ketakwaan terhadap Tuhan YME',
-  'Kewargaan',
-  'Penalaran Kritis',
-  'Kreativitas',
-  'Kolaborasi',
-  'Kemandirian',
-  'Kesehatan',
-  'Komunikasi',
-];
-const PRINSIP_PM = ['Berkesadaran', 'Bermakna', 'Menggembirakan'];
-const SISTEM_PENJADWALAN = ['Blok', 'Reguler (Mingguan)'];
-const DEFAULT_BIDANG_KEAHLIAN = 'Teknologi Manufaktur dan Rekayasa';
-
-const faseOfTingkat = (t: 'X' | 'XI' | 'XII'): 'E' | 'F' => (t === 'X' ? 'E' : 'F');
-const semesterLabel = (s: 'Ganjil' | 'Genap'): string => (s === 'Ganjil' ? '1 (Satu)' : '2 (Dua)');
-const jamPelajaranText = (m: { jpPerPertemuan: number; menitPerJp: number; jumlahPertemuan: number }): string =>
-  `${m.jpPerPertemuan} JP x ${m.menitPerJp} menit x ${m.jumlahPertemuan} pertemuan`;
-const alokasiRingkas = (m: { jpPerPertemuan: number; menitPerJp: number; jumlahPertemuan: number }): string =>
-  `${m.jumlahPertemuan} Pertemuan (${m.jpPerPertemuan * m.jumlahPertemuan} JP x ${m.menitPerJp} Menit)`;
-const schoolShortName = (t: { namaSekolah?: string }): string =>
-  !t.namaSekolah || t.namaSekolah === APP_CONFIG.schoolDefault.namaSekolah
-    ? APP_CONFIG.schoolDefault.namaSekolahSingkat
-    : t.namaSekolah;
-
-const hasText = (v?: string): boolean => !!v && !isRichEmpty(v); // juga menangani isi HTML dari editor teks berformat
-
-// Butir WAJIB menurut kerangka (hlm. 38-39 panduan); butir lain bersifat opsional.
-const planChecklist = (m: TeachingModule): { key: string; label: string; ok: boolean }[] => [
-  { key: 'dimensi', label: 'Dimensi profil lulusan', ok: (m.dimensiProfil || []).length > 0 },
-  { key: 'tujuan', label: 'Tujuan pembelajaran', ok: hasText(m.tujuanPembelajaran) },
-  { key: 'pedagogis', label: 'Praktik pedagogis', ok: hasText(m.praktikPedagogis) },
-  {
-    key: 'lingkungan',
-    label: 'Lingkungan pembelajaran',
-    ok: hasText(m.lingkunganBudaya) || hasText(m.lingkunganRuangFisik) || hasText(m.lingkunganRuangVirtual),
-  },
-  { key: 'memahami', label: 'Pengalaman belajar: Memahami', ok: hasText(m.memahamiKegiatan) },
-  { key: 'mengaplikasi', label: 'Pengalaman belajar: Mengaplikasi', ok: hasText(m.mengaplikasiKegiatan) },
-  { key: 'merefleksi', label: 'Pengalaman belajar: Merefleksi', ok: hasText(m.merefleksiKegiatan) },
-  { key: 'asesmenAwal', label: 'Asesmen awal pembelajaran', ok: hasText(m.asesmenAwal) },
-  { key: 'asesmenProses', label: 'Asesmen proses pembelajaran', ok: hasText(m.asesmenProses) },
-  { key: 'asesmenAkhir', label: 'Asesmen akhir pembelajaran', ok: hasText(m.asesmenAkhir) },
-];
-
-const cpTextForTp = (tp: LearningObjective | undefined, analyses: CPAnalysis[], cps: LearningOutcome[]): string => {
-  if (!tp) return '';
-  const cpIds = Array.from(new Set(analyses.filter((a) => tp.analysisIds.includes(a.id)).map((a) => a.cpId)));
-  return cps
-    .filter((c) => cpIds.includes(c.id))
-    .map((c) => c.deskripsiCp)
-    .join('\n');
-};
-
-const parseAlokasi = (s: string): { jpPerPertemuan: number; menitPerJp: number; jumlahPertemuan: number } => {
-  const str = String(s || '');
-  const num = (re: RegExp): number => {
-    const m = re.exec(str);
-    const n = m ? parseInt(m[1], 10) : NaN;
-    return Number.isFinite(n) && n > 0 ? n : 0;
-  };
-  const pertemuan = num(/(\d+)\s*pertemuan/i) || 1;
-  const totalJp = num(/(\d+)\s*JP/i);
-  const menit = num(/(\d+)\s*menit/i) || 45;
-  return {
-    jumlahPertemuan: pertemuan,
-    jpPerPertemuan: totalJp ? Math.max(1, Math.round(totalJp / pertemuan)) : 4,
-    menitPerJp: menit,
-  };
-};
-
-const matchDimensi = (dim: string, part: string): boolean =>
-  dim.startsWith('Keimanan') ? /keimanan|ketakwaan/i.test(part) : part.toLowerCase().includes(dim.toLowerCase());
-
-// Data lama (format "Modul Ajar") dipetakan ke kerangka baru. Hasilnya deterministik (sama di setiap
-// perangkat) dan idempoten. Teks "kegiatan inti" lama TIDAK dipecah otomatis karena tidak dapat
-// dipastikan mana yang termasuk memahami/mengaplikasi/merefleksi: disimpan di catatanMigrasi.
-const upgradeModule = (m: any, d: any): TeachingModule => {
-  const subjects: Subject[] = d.subjects || [];
-  const atps: ATPItem[] = d.atps || [];
-  const tps: LearningObjective[] = d.tps || [];
-  const analyses: CPAnalysis[] = d.cpAnalyses || [];
-  const cps: LearningOutcome[] = d.cps || [];
-  const subj = subjects.find((s) => s.id === m.subjectId);
-  const atp = atps.find((a) => a.id === m.atpId);
-  const tp = tps.find((x) => x.id === (m.tpId || atp?.tpId));
-  const tingkat: 'X' | 'XI' | 'XII' = m.tingkat || subj?.tingkat || tp?.tingkat || atp?.tingkat || (m.fase === 'E' ? 'X' : 'XI');
-
-  const parts = String(m.profilLulusan || '')
-    .split(',')
-    .map((x: string) => x.trim())
-    .filter(Boolean);
-  const dimensi = DIMENSI_PROFIL.filter((dim) => parts.some((p: string) => matchDimensi(dim, p)));
-  const profilSisa = parts.filter((p: string) => !DIMENSI_PROFIL.some((dim) => matchDimensi(dim, p)));
-
-  const catatan: string[] = [];
-  if (hasText(m.kegiatanInti)) catatan.push(`KEGIATAN INTI (format lama):\n${String(m.kegiatanInti).trim()}`);
-  if (profilSisa.length) catatan.push(`PROFIL LULUSAN LAMA (tanpa padanan dimensi):\n${profilSisa.join(', ')}`);
-
-  return {
-    ...m,
-    tpId: tp?.id || '',
-    tingkat,
-    fase: faseOfTingkat(tingkat),
-    bidangKeahlian: DEFAULT_BIDANG_KEAHLIAN,
-    programKeahlian: subj?.programKeahlian || '',
-    konsentrasiKeahlian: subj?.konsentrasiKeahlian || '',
-    ...parseAlokasi(m.alokasiWaktu),
-    sistemPenjadwalan: 'Blok',
-    idPesertaDidik: m.kompetensiAwal || '',
-    idMateriPelajaran: m.pemahamanBermakna || '',
-    dimensiProfil: dimensi,
-    capaianPembelajaran: cpTextForTp(tp, analyses, cps),
-    lintasDisiplin: '',
-    tujuanPembelajaran: tp?.rumusan || atp?.tujuanPembelajaran || '',
-    topikPembelajaran: '',
-    praktikPedagogis: m.modelPembelajaran || '',
-    kemitraan: '',
-    lingkunganBudaya: '',
-    lingkunganRuangFisik: '',
-    lingkunganRuangVirtual: '',
-    pemanfaatanDigital: '',
-    awalPrinsip: [],
-    awalKegiatan: [m.pendahuluan, hasText(m.pertanyaanPemantik) ? `Pertanyaan pemantik: ${String(m.pertanyaanPemantik).trim()}` : '']
-      .filter((x) => hasText(x))
-      .join('\n'),
-    memahamiPrinsip: [],
-    memahamiKegiatan: '',
-    mengaplikasiPrinsip: [],
-    mengaplikasiKegiatan: '',
-    merefleksiPrinsip: [],
-    merefleksiKegiatan: '',
-    penutupPrinsip: [],
-    penutupKegiatan: m.penutup || '',
-    asesmenAwal: m.asesmenDiagnostik || '',
-    asesmenProses: m.asesmenFormatif || '',
-    asesmenAkhir: m.asesmenSumatif || '',
-    mediaSumber: m.mediaSumber || '',
-    remedialPengayaan: m.remedialPengayaan || '',
-    catatanMigrasi: catatan.join('\n\n'),
-    schemaVersion: 2,
-  } as TeachingModule;
-};
-
-const migrateTeachingModules = (d: any): any => {
-  const modules: any[] = Array.isArray(d.modules) ? d.modules : [];
-  if (modules.every((m) => m && m.schemaVersion === 2)) return d;
-  return { ...d, modules: modules.map((m) => (m && m.schemaVersion === 2 ? m : upgradeModule(m || {}, d))) };
-};
-
-// Membersihkan spasi tak-terputus (nbsp) di SEMUA teks data. Teks hasil tempel dengan nbsp tidak bisa
-// turun baris sehingga terpotong di tabel cetak. Idempoten dan tidak mengubah struktur data.
-const cleanSpacesDeep = <T,>(v: T): T => {
-  if (typeof v === 'string') return normalizeSpaces(v) as unknown as T;
-  if (Array.isArray(v)) return v.map((x) => cleanSpacesDeep(x)) as unknown as T;
-  if (v && typeof v === 'object') {
-    const o: Record<string, unknown> = {};
-    Object.keys(v as Record<string, unknown>).forEach((k) => {
-      o[k] = cleanSpacesDeep((v as Record<string, unknown>)[k]);
-    });
-    return o as T;
-  }
-  return v;
-};
-
-// Memvalidasi & melengkapi struktur database dari cloud/backup. Mengembalikan null jika tidak valid.
-const normalizeWorkspace = (raw: any): WorkspaceDatabase | null => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  if (!raw.teacher || typeof raw.teacher !== 'object') return null;
-  const base = createEmptyDatabase();
-  const merged: any = { ...base, ...raw, teacher: { ...base.teacher, ...raw.teacher } };
-  DATA_COLLECTIONS.forEach((k) => {
-    if (!Array.isArray(merged[k])) merged[k] = [];
-  });
-  return cleanSpacesDeep(migrateTeachingModules(migrateLearningObjectives(merged))) as WorkspaceDatabase;
-};
-
-// ---- Pemuatan data lokal yang aman ---------------------------------------------
-// Data lokal yang rusak TIDAK boleh diam-diam diganti database kosong lalu ditimpa ke storage.
-// Salinan mentahnya diamankan lebih dulu di kunci cadangan agar masih dapat diunduh/diselamatkan.
-const CORRUPT_BACKUP_KEY = 'mototeach_workspace_v1_data_corrupt_backup';
-const LOCAL_QUOTA_ESTIMATE_CHARS = 5000000; // perkiraan kuota localStorage per situs (±5 juta karakter)
-const CLOUD_PAYLOAD_LIMIT_CHARS = 4000000; // batas kiriman server (MAX_PAYLOAD_CHARS di Apps Script)
-
-interface LocalLoadResult {
-  db: WorkspaceDatabase;
-  recovered: boolean; // true bila data lokal ada tetapi tidak dapat dibaca
-  backedUp: boolean; // true bila salinan mentah berhasil diamankan
-}
-
-const loadLocalDatabase = (): LocalLoadResult => {
-  let raw: string | null = null;
-  try {
-    raw = localStorage.getItem(APP_CONFIG.storageKey);
-  } catch {
-    return { db: createEmptyDatabase(), recovered: false, backedUp: false };
-  }
-  if (!raw) return { db: createEmptyDatabase(), recovered: false, backedUp: false };
-  try {
-    const norm = normalizeWorkspace(JSON.parse(raw));
-    if (norm) return { db: norm, recovered: false, backedUp: false };
-  } catch {
-    // JSON rusak: ditangani di bawah
-  }
-  let backedUp = false;
-  try {
-    localStorage.setItem(CORRUPT_BACKUP_KEY, raw);
-    backedUp = true;
-  } catch {
-    backedUp = false;
-  }
-  return { db: createEmptyDatabase(), recovered: true, backedUp };
-};
-
-const downloadTextFile = (content: string, filename: string, mime = 'text/plain'): boolean => {
-  try {
-    const blob = new Blob([content], { type: `${mime};charset=utf-8` });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-// Memperkecil foto profil agar tidak membebani localStorage dan batas kiriman ke cloud.
-const resizeImageToDataUrl = (file: File, maxSide = 256, quality = 0.85): Promise<string> =>
-  new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('File yang dipilih bukan gambar. Gunakan JPG atau PNG.'));
-      return;
-    }
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-        const w = Math.max(1, Math.round(img.naturalWidth * scale));
-        const h = Math.max(1, Math.round(img.naturalHeight * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Peramban tidak mendukung pemrosesan gambar.');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      } catch (e) {
-        reject(e instanceof Error ? e : new Error('Gambar tidak dapat diproses.'));
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('Gambar tidak dapat dibaca. Gunakan file JPG atau PNG yang valid.'));
-    };
-    img.src = url;
-  });
-
-// ---- Validasi file backup sebelum restore ---------------------------------------
-const COLLECTION_LABELS: Record<string, string> = {
-  calendar: 'agenda kalender',
-  classes: 'kelas',
-  students: 'peserta didik',
-  subjects: 'mata pelajaran',
-  cps: 'CP',
-  cpAnalyses: 'baris analisis CP',
-  tps: 'TP',
-  atps: 'ATP',
-  protas: 'baris PROTA',
-  promes: 'baris PROMES',
-  modules: 'perencanaan pembelajaran',
-  jobsheets: 'jobsheet',
-  journals: 'jurnal mengajar',
-  attendances: 'catatan presensi',
-  assessments: 'asesmen',
-  grades: 'nilai',
-  followUps: 'remedial/pengayaan',
-};
-
-interface BackupCheck {
-  ok: boolean;
-  errors: string[];
-  warnings: string[];
-  summary: string;
-  db: WorkspaceDatabase | null;
-}
-
-const validateBackup = (raw: any): BackupCheck => {
-  const errors: string[] = [];
-  const warnings: string[] = [];
-  const fail = (msg: string): BackupCheck => ({ ok: false, errors: [msg, ...errors], warnings, summary: '', db: null });
-
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return fail('Isi file bukan data backup MotoTeach (bukan objek JSON).');
-  }
-  if (!raw.teacher || typeof raw.teacher !== 'object' || Array.isArray(raw.teacher)) {
-    errors.push('Profil guru (teacher) tidak ditemukan di file ini.');
-  }
-  DATA_COLLECTIONS.forEach((k) => {
-    const v = raw[k];
-    if (v === undefined) return;
-    if (!Array.isArray(v)) {
-      errors.push(`Koleksi "${k}" harus berupa daftar.`);
-      return;
-    }
-    const seen = new Set<string>();
-    let notObject = 0;
-    let noId = 0;
-    let dup = 0;
-    v.forEach((item: any) => {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) {
-        notObject++;
-        return;
-      }
-      if (typeof item.id !== 'string' || !item.id) {
-        noId++;
-        return;
-      }
-      if (seen.has(item.id)) dup++;
-      else seen.add(item.id);
-    });
-    if (notObject) errors.push(`${notObject} data pada "${k}" bukan objek yang valid.`);
-    if (noId) errors.push(`${noId} data pada "${k}" tidak memiliki id.`);
-    if (dup) warnings.push(`${dup} id ganda pada "${k}".`);
-  });
-  if (errors.length) return { ok: false, errors, warnings, summary: '', db: null };
-
-  const db = normalizeWorkspace(raw);
-  if (!db) return fail('Struktur data tidak dikenali.');
-
-  const any = db as any;
-  const classIds = new Set<string>((any.classes || []).map((c: any) => c.id));
-  const studentIds = new Set<string>((any.students || []).map((x: any) => x.id));
-  const assessmentIds = new Set<string>((any.assessments || []).map((x: any) => x.id));
-  const orphanStudents = (any.students || []).filter((x: any) => !classIds.has(x.classId)).length;
-  const orphanGrades = (any.grades || []).filter((g: any) => !studentIds.has(g.studentId) || !assessmentIds.has(g.assessmentId)).length;
-  if (orphanStudents) warnings.push(`${orphanStudents} peserta didik merujuk kelas yang tidak ada di file.`);
-  if (orphanGrades) warnings.push(`${orphanGrades} nilai merujuk siswa atau asesmen yang tidak ada di file.`);
-
-  const parts = DATA_COLLECTIONS.filter((k) => Array.isArray(any[k]) && any[k].length > 0).map(
-    (k) => `${any[k].length} ${COLLECTION_LABELS[k] || k}`
-  );
-  const summary = parts.length ? parts.join(', ') : 'tidak ada data (file kosong)';
-  return { ok: true, errors, warnings, summary, db };
-};
-
-const lowerFirst = (s: string): string => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
-
-const seqOfKode = (kode: string): number => {
-  const m = /(\d+)\s*$/.exec(kode || '');
-  return m ? parseInt(m[1], 10) : 0;
-};
-
-const compareTp = (a: LearningObjective, b: LearningObjective): number =>
-  tingkatNumber(a.tingkat) - tingkatNumber(b.tingkat) ||
-  seqOfKode(a.kodeTp) - seqOfKode(b.kodeTp) ||
-  (a.kodeTp || '').localeCompare(b.kodeTp || '');
-
-// Kode TP otomatis mengikuti kelas dan urutan pada mata pelajaran yang sama: TP.11.1, TP.11.2, ...
-const nextKodeTp = (tps: LearningObjective[], subjectId: string, tingkat: 'X' | 'XI' | 'XII'): string => {
-  const prefix = `TP.${tingkatNumber(tingkat)}.`;
-  const used = tps
-    .filter((t) => t.subjectId === subjectId && (t.kodeTp || '').startsWith(prefix))
-    .map((t) => parseInt(t.kodeTp.slice(prefix.length), 10))
-    .filter((n) => Number.isFinite(n));
-  return `${prefix}${(used.length ? Math.max(...used) : 0) + 1}`;
-};
-
-// Draf rumusan TP dari baris analisis terpilih (kompetensi + lingkup materi). Selalu disunting guru.
-const buildTpDraft = (rows: CPAnalysis[]): string => {
-  if (!rows.length) return '';
-  const komp = rows
-    .map((r) => lowerFirst(richToPlain(r.kompetensi || '', { oneLine: true })).replace(/[.\s]+$/, ''))
-    .filter(Boolean)
-    .join(' serta ');
-  const materi = Array.from(new Set(rows.map((r) => richToPlain(r.lingkupMateri || '', { oneLine: true })).filter(Boolean))).join('; ');
-  return `Peserta didik mampu ${komp}${materi ? ` pada materi ${materi}` : ''}.`;
-};
-
-// Menyelaraskan salinan data TP di ATP dengan TP sumbernya
-const syncAtpWithTp = (atp: ATPItem, tp: LearningObjective, analyses: CPAnalysis[]): ATPItem => {
-  const src = analyses.filter((a) => tp.analysisIds.includes(a.id));
-  return {
-    ...atp,
-    subjectId: tp.subjectId,
-    fase: tp.fase,
-    tingkat: tp.tingkat,
-    elemen: tp.elemen,
-    kodeTp: tp.kodeTp,
-    tujuanPembelajaran: tp.rumusan,
-    analysisId: src[0]?.id || '',
-    kompetensi: src.length ? src.map((a) => richToPlain(a.kompetensi, { oneLine: true })).join('; ') : atp.kompetensi,
-    lingkupMateri: src.length
-      ? Array.from(new Set(src.map((a) => richToPlain(a.lingkupMateri, { oneLine: true })))).join('; ')
-      : atp.lingkupMateri,
-  };
-};
-
-// Hanya ATP yang tertaut ke TP terdampak (onlyTpIds) yang diselaraskan; ATP lain tidak disentuh.
-const resyncAtps = (d: WorkspaceDatabase, onlyTpIds: string[]): WorkspaceDatabase => ({
-  ...d,
-  atps: d.atps.map((atp) => {
-    if (!atp.tpId || !onlyTpIds.includes(atp.tpId)) return atp;
-    const tp = d.tps.find((x) => x.id === atp.tpId);
-    return tp ? syncAtpWithTp(atp, tp, d.cpAnalyses) : atp;
-  }),
-});
-
-// Sidik isi database (mengabaikan lastUpdated) untuk membandingkan data lokal vs cloud
-const contentFingerprint = (d: WorkspaceDatabase): string => {
-  const n = normalizeWorkspace(d);
-  return n ? JSON.stringify({ ...n, lastUpdated: '' }) : '';
-};
-const sameContent = (a: WorkspaceDatabase, b: WorkspaceDatabase): boolean => {
-  const fa = contentFingerprint(a);
-  return fa !== '' && fa === contentFingerprint(b);
-};
-
-const readStoredNumber = (key: string): number | null => {
-  try {
-    const v = localStorage.getItem(key);
-    if (v === null || v === '') return null;
-    const n = Number(v);
-    return Number.isFinite(n) ? n : null;
-  } catch {
-    return null;
-  }
-};
-// URL Web App: nilai bawaan ada di kode. Nilai yang tersimpan di browser HANYA berupa "penggantian"
-// yang sengaja diisi pengguna; URL lama yang pernah tersimpan otomatis tidak lagi dipakai.
-const readUrlOverride = (): string => {
-  try {
-    const v = (localStorage.getItem(APP_CONFIG.urlOverrideKey) || '').trim();
-    return /^https:\/\//i.test(v) ? v : '';
-  } catch {
-    return '';
-  }
-};
-
-// Kegagalan menghubungi server (belum ada jawaban dari skrip): layak dicoba ulang dengan URL bawaan.
-// Jawaban JSON dari server (mis. kata sandi salah, terkunci) TIDAK termasuk.
-const isConnectionFailure = (code: string): boolean =>
-  code === 'NETWORK' || code === 'TIMEOUT' || code === 'INVALID_RESPONSE' || code === 'NOT_CONFIGURED';
-
-const readStoredFlag = (key: string): boolean => {
-  try {
-    return localStorage.getItem(key) === '1';
-  } catch {
-    return false;
-  }
-};
-const writeStored = (key: string, value: string | null): void => {
-  try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {
-    // Metadata sinkronisasi gagal disimpan: sinkronisasi berikutnya akan memeriksa ulang ke cloud.
-  }
-};
-
-// Mengunduh salinan database sebagai file JSON. Mengembalikan false jika gagal.
-const downloadDatabaseFile = (data: WorkspaceDatabase, prefix: string): boolean => {
-  try {
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${prefix}_${todayISO()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-// ---- Sesi login (token sesi diterbitkan server setelah email + kata sandi diverifikasi) ----
-interface AuthSession {
-  token: string;
-  email: string;
-  expiresAt: number;
-}
-
-const authStores = (): Storage[] => {
-  const out: Storage[] = [];
-  try {
-    out.push(sessionStorage);
-  } catch {
-    // sessionStorage tidak tersedia
-  }
-  try {
-    out.push(localStorage);
-  } catch {
-    // localStorage tidak tersedia
-  }
-  return out;
-};
-
-const readAuthSession = (): AuthSession | null => {
-  for (const store of authStores()) {
-    try {
-      const raw = store.getItem(APP_CONFIG.authStoreKey);
-      if (!raw) continue;
-      const s = JSON.parse(raw);
-      if (s && typeof s.token === 'string' && typeof s.expiresAt === 'number' && s.expiresAt > Date.now()) {
-        return { token: s.token, email: String(s.email || ''), expiresAt: s.expiresAt };
-      }
-      store.removeItem(APP_CONFIG.authStoreKey); // sesi kedaluwarsa/rusak
-    } catch {
-      // data sesi rusak: dianggap tidak ada
-    }
-  }
-  return null;
-};
-
-const clearAuthSession = (): void => {
-  authStores().forEach((st) => {
-    try {
-      st.removeItem(APP_CONFIG.authStoreKey);
-    } catch {
-      // abaikan
-    }
-  });
-};
-
-// remember=true -> localStorage (bertahan sampai sesi server habis); false -> hilang saat tab ditutup
-const saveAuthSession = (s: AuthSession, remember: boolean): boolean => {
-  clearAuthSession();
-  try {
-    (remember ? localStorage : sessionStorage).setItem(APP_CONFIG.authStoreKey, JSON.stringify(s));
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const getAuthToken = (): string => readAuthSession()?.token || '';
-
-class MotoTeachApiService {
-  // Semua operasi data memakai POST (token berada di isi permintaan, bukan di URL).
-  private async post(url: string, body: Record<string, unknown>, timeoutMs: number): Promise<CloudResponse> {
-    if (!url || !url.trim()) {
-      return { success: false, code: 'NOT_CONFIGURED', message: 'URL Google Apps Script belum diisi.' };
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(url.trim(), {
-        method: 'POST',
-        mode: 'cors',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      const text = await res.text();
-      let json: any;
-      try {
-        json = JSON.parse(text);
-      } catch {
-        return {
-          success: false,
-          code: 'INVALID_RESPONSE',
-          message: `Respons server bukan JSON (HTTP ${res.status}). Pastikan deployment Web App diatur "Siapa saja (Anyone)" dan sudah dideploy sebagai versi baru.`,
-        };
-      }
-      return this.normalize(json);
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        return {
-          success: false,
-          code: 'TIMEOUT',
-          message: `Koneksi ke Google Apps Script timeout (>${Math.round(timeoutMs / 1000)} detik).`,
-        };
-      }
-      return {
-        success: false,
-        code: 'NETWORK',
-        message: 'Tidak dapat menghubungi Google Apps Script. Periksa koneksi internet dan URL Web App (akses harus "Siapa saja").',
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  private normalize(json: any): CloudResponse {
-    const message = String(json?.message || '');
-    let code: CloudCode | undefined = json?.code;
-    if (!code) {
-      // Kompatibilitas dengan backend versi lama yang belum mengirim "code"
-      if (json?.success) code = 'OK';
-      else if (/autentikasi gagal|token/i.test(message)) code = 'AUTH_FAILED';
-      else if (/masih kosong/i.test(message)) code = 'EMPTY';
-      else code = 'SERVER_ERROR';
-    }
-    return {
-      success: !!json?.success,
-      code,
-      message,
-      data: json?.data,
-      version: typeof json?.version === 'number' ? json.version : undefined,
-      updatedAt: json?.updatedAt,
-      currentVersion: typeof json?.currentVersion === 'number' ? json.currentVersion : undefined,
-      token: typeof json?.token === 'string' ? json.token : undefined,
-      expiresAt: typeof json?.expiresAt === 'number' ? json.expiresAt : undefined,
-      email: typeof json?.email === 'string' ? json.email : undefined,
-    };
-  }
-
-  async login(url: string, email: string, password: string): Promise<CloudResponse> {
-    return this.post(url, { action: 'login', email, password }, 30000);
-  }
-
-  async logout(url: string, token: string): Promise<CloudResponse> {
-    return this.post(url, { action: 'logout', token }, 10000);
-  }
-
-  async changePassword(url: string, token: string, oldPassword: string, newPassword: string): Promise<CloudResponse> {
-    return this.post(url, { action: 'changePassword', token, oldPassword, newPassword }, 30000);
-  }
-
-  async testConnection(url: string, token?: string): Promise<{ ok: boolean; message: string; latencyMs: number }> {
-    if (!url || !url.trim()) {
-      return { ok: false, message: 'URL Google Apps Script belum diisi.', latencyMs: 0 };
-    }
-    const start = performance.now();
-    const elapsed = () => Math.round(performance.now() - start);
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10000);
-      const target = `${url.trim()}${url.includes('?') ? '&' : '?'}action=health&_ts=${Date.now()}`;
-      const res = await fetch(target, { method: 'GET', mode: 'cors', signal: controller.signal });
-      clearTimeout(timeout);
-      if (!res.ok) {
-        return { ok: false, message: `Server merespons status HTTP ${res.status}`, latencyMs: elapsed() };
-      }
-      let json: any;
-      try {
-        json = JSON.parse(await res.text());
-      } catch {
-        return {
-          ok: false,
-          message: 'Respons bukan JSON. Pastikan deployment Web App diatur "Siapa saja (Anyone)" dan sudah dideploy sebagai versi baru.',
-          latencyMs: elapsed(),
-        };
-      }
-      if (!json?.success) {
-        return { ok: false, message: json?.message || 'Respons API tidak valid', latencyMs: elapsed() };
-      }
-    } catch (err: any) {
-      return {
-        ok: false,
-        message:
-          err?.name === 'AbortError'
-            ? 'Koneksi timeout (>10 detik). Periksa jaringan atau deployment Apps Script.'
-            : 'Gagal menghubungi Apps Script (Pastikan akses deployment diatur ke "Anyone" / "Siapa saja").',
-        latencyMs: elapsed(),
-      };
-    }
-    if (!token || !token.trim()) {
-      return {
-        ok: false,
-        message: 'Server terjangkau, tetapi Anda belum memiliki sesi login yang valid. Silakan login ulang.',
-        latencyMs: elapsed(),
-      };
-    }
-    const verify = await this.post(url, { action: 'verify', token: token.trim() }, 15000);
-    if (verify.success) {
-      return { ok: true, message: verify.message || 'Terhubung dan sesi login valid', latencyMs: elapsed() };
-    }
-    return { ok: false, message: verify.message || 'Verifikasi sesi gagal', latencyMs: elapsed() };
-  }
-
-  async pullDatabase(url: string, token?: string): Promise<CloudResponse> {
-    const body = { action: 'pullAll', token: token || '' };
-    let res = await this.post(url, body, 20000);
-    if (!res.success && (res.code === 'NETWORK' || res.code === 'TIMEOUT')) {
-      await new Promise((r) => setTimeout(r, 1000));
-      res = await this.post(url, body, 20000);
-    }
-    if (res.success && res.code === 'OK' && !res.data) {
-      return { success: false, code: 'INVALID_RESPONSE', message: 'Server tidak mengirim data database.' };
-    }
-    return res;
-  }
-
-  async pushDatabase(
-    url: string,
-    db: WorkspaceDatabase,
-    token: string | undefined,
-    baseVersion: number | null,
-    opts: { force?: boolean; allowEmpty?: boolean } = {}
-  ): Promise<CloudResponse> {
-    if (!url) {
-      return { success: false, code: 'NOT_CONFIGURED', message: 'Tersimpan lokal (Cloud belum dikonfigurasi)' };
-    }
-    return this.post(
-      url,
-      {
-        action: 'syncAll',
-        token: token || '',
-        payload: db,
-        baseVersion,
-        force: opts.force === true,
-        allowEmpty: opts.allowEmpty === true,
-        timestamp: new Date().toISOString(),
-      },
-      30000
-    );
-  }
-}
-
-const apiService = new MotoTeachApiService();
 
 // ============================================================================
 // 5. KOMPONEN LOGO & KOP SURAT RESMI SMK NEGERI 1 GOMBONG
@@ -1833,664 +117,6 @@ const KopSuratInstansi: React.FC<{ teacher: TeacherProfile; subtitle?: string }>
     )}
   </div>
 );
-
-// ============================================================================
-// 6. KODE BACKEND APPS SCRIPT SIAP SALIN (UNTUK HALAMAN SETUP GUIDE)
-// ============================================================================
-const APPS_SCRIPT_CODE_BUNDLE = `/**
- * MotoTeach Workspace API v3.0.0 (Fase 1: keamanan)
- *
- * Perubahan utama dibanding v2:
- *  - Login diperiksa di SERVER (email + kata sandi). Kata sandi hanya disimpan sebagai
- *    hash bergaram di Script Properties, tidak pernah ada di kode atau repository.
- *  - Setelah login berhasil, server menerbitkan token sesi acak (berlaku 7 hari).
- *    Semua akses data wajib membawa token sesi itu. Server hanya menyimpan hash token.
- *  - Pembatasan percobaan login: 5 kali gagal = login dikunci 15 menit.
- *  - Ganti kata sandi dilakukan di server (butuh kata sandi lama; sesi lain dicabut).
- *  - API_TOKEN statis dari v2 DIHAPUS dan tidak lagi diterima.
- *  - Menu "MotoTeach" di Spreadsheet untuk mengatur email & kata sandi admin.
- *
- * Fitur sinkronisasi (versi, deteksi konflik, snapshot terpecah) dari v2 tidak berubah.
- */
-
-const API_VERSION = '3.1.0';
-const TZ = 'Asia/Jakarta';
-const CHUNK_SIZE = 40000;
-const SNAP_KEY = 'PRIMARY_WORKSPACE';
-const META_KEY = 'META';
-const MAX_LOG_ROWS = 500;
-const MAX_PAYLOAD_CHARS = 4000000;
-
-const HASH_ROUNDS = 1000;                       // putaran hash kata sandi
-const SESSION_TTL_MS = 7 * 24 * 3600 * 1000;    // masa berlaku sesi: 7 hari
-const MAX_SESSIONS = 10;                        // jumlah sesi aktif maksimum
-const MAX_LOGIN_FAILS = 5;                      // percobaan gagal sebelum dikunci
-const LOCK_MS = 15 * 60 * 1000;                 // lama penguncian login: 15 menit
-const MIN_PASSWORD_LEN = 10;
-const MAX_PASSWORD_LEN = 200;
-
-const SHEET_NAMES = [
-  'Settings', 'TeacherProfile', 'AcademicYears', 'Calendar',
-  'Classes', 'Students', 'Subjects', 'LearningOutcomes',
-  'CPAnalysis', 'LearningObjectives', 'ATP', 'PROTA',
-  'PROMES', 'TeachingModules', 'Jobsheets', 'TeachingJournal',
-  'Attendance', 'Assessments', 'AssessmentItems', 'Grades',
-  'Remedial', 'Enrichment', 'ActivityLogs', 'RawSnapshot', 'RawSnapshotPrev'
-];
-
-// [nama sheet, kunci koleksi pada payload]
-const MIRRORS = [
-  ['Classes', 'classes'], ['Students', 'students'], ['Subjects', 'subjects'],
-  ['LearningOutcomes', 'cps'], ['ATP', 'atps'], ['TeachingModules', 'modules'],
-  ['Jobsheets', 'jobsheets'], ['TeachingJournal', 'journals'],
-  ['Attendance', 'attendances'], ['Assessments', 'assessments'], ['Grades', 'grades'],
-  ['LearningObjectives', 'tps']
-];
-
-// Koleksi yang dipakai untuk menentukan "payload berisi data atau kosong"
-const CONTENT_KEYS = [
-  'calendar', 'classes', 'students', 'subjects', 'cps', 'cpAnalyses', 'atps',
-  'protas', 'promes', 'modules', 'jobsheets', 'journals', 'attendances',
-  'assessments', 'grades', 'followUps', 'tps'
-];
-
-/* ------------------------------------------------------------------ */
-/* SETUP                                                               */
-/* ------------------------------------------------------------------ */
-
-/** Jalankan SEKALI dari editor untuk membuat semua sheet. */
-function setupDatabase() {
-  const ss = getSS_();
-  SHEET_NAMES.forEach(function (name) {
-    ensureSheet_(ss, name);
-  });
-  return 'Setup Database MotoTeach Workspace selesai!';
-}
-
-/** Menu di Spreadsheet (muncul setelah Spreadsheet dimuat ulang). */
-function onOpen() {
-  SpreadsheetApp.getUi()
-    .createMenu('MotoTeach')
-    .addItem('Atur email & kata sandi admin', 'menuSetCredentials')
-    .addItem('Keluarkan semua sesi login', 'menuRevokeSessions')
-    .addToUi();
-}
-
-function menuSetCredentials() {
-  const ui = SpreadsheetApp.getUi();
-  const r1 = ui.prompt('Email admin', 'Email yang dipakai untuk login ke aplikasi:', ui.ButtonSet.OK_CANCEL);
-  if (r1.getSelectedButton() !== ui.Button.OK) return;
-  const r2 = ui.prompt('Kata sandi baru',
-    'Minimal ' + MIN_PASSWORD_LEN + ' karakter, memuat huruf dan angka/simbol. Gunakan kata sandi yang BARU dan belum pernah dipakai di tempat lain. (Teks terlihat saat diketik; lakukan di tempat privat.)',
-    ui.ButtonSet.OK_CANCEL);
-  if (r2.getSelectedButton() !== ui.Button.OK) return;
-  const r3 = ui.prompt('Ulangi kata sandi', 'Ketik kata sandi yang sama sekali lagi:', ui.ButtonSet.OK_CANCEL);
-  if (r3.getSelectedButton() !== ui.Button.OK) return;
-  if (r2.getResponseText() !== r3.getResponseText()) {
-    ui.alert('Kata sandi tidak sama. Tidak ada yang diubah.');
-    return;
-  }
-  try {
-    setAdminCredentials_(r1.getResponseText(), r2.getResponseText());
-    ui.alert('Berhasil. Email dan kata sandi admin sudah diatur. Semua sesi login lama dicabut. Silakan login di aplikasi.');
-  } catch (err) {
-    ui.alert('Gagal: ' + (err && err.message ? err.message : String(err)));
-  }
-}
-
-function menuRevokeSessions() {
-  revokeAllSessions();
-  SpreadsheetApp.getUi().alert('Semua sesi login dicabut. Semua perangkat harus login ulang.');
-}
-
-/** Dapat juga dijalankan dari editor: mencabut semua sesi login. */
-function revokeAllSessions() {
-  props_().deleteProperty('SESSIONS');
-  return 'Semua sesi dicabut.';
-}
-
-/* ------------------------------------------------------------------ */
-/* AUTENTIKASI                                                         */
-/* ------------------------------------------------------------------ */
-
-function props_() {
-  return PropertiesService.getScriptProperties();
-}
-
-function sha256Hex_(text) {
-  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8);
-  return bytes.map(function (b) {
-    return ('0' + (b < 0 ? b + 256 : b).toString(16)).slice(-2);
-  }).join('');
-}
-
-function hashPassword_(password, salt) {
-  var h = sha256Hex_(salt + ':' + password);
-  for (var i = 0; i < HASH_ROUNDS; i++) h = sha256Hex_(h + ':' + salt);
-  return h;
-}
-
-function safeEquals_(a, b) {
-  a = String(a);
-  b = String(b);
-  if (a.length !== b.length) return false;
-  var diff = 0;
-  for (var i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-
-/** Mengembalikan pesan kesalahan, atau null jika kata sandi memenuhi syarat. */
-function validatePassword_(password, email) {
-  if (typeof password !== 'string' || password.length < MIN_PASSWORD_LEN) {
-    return 'Kata sandi minimal ' + MIN_PASSWORD_LEN + ' karakter.';
-  }
-  if (password.length > MAX_PASSWORD_LEN) return 'Kata sandi terlalu panjang.';
-  if (!/[A-Za-z]/.test(password) || !/[0-9\\W_]/.test(password)) {
-    return 'Kata sandi harus memuat huruf dan minimal satu angka atau simbol.';
-  }
-  const local = String(email || '').toLowerCase().split('@')[0];
-  if (local.length >= 4 && password.toLowerCase().indexOf(local) !== -1) {
-    return 'Kata sandi tidak boleh memuat bagian nama email.';
-  }
-  return null;
-}
-
-function setAdminCredentials_(email, password) {
-  const e = String(email || '').trim().toLowerCase();
-  if (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(e)) throw new Error('Format email tidak valid.');
-  const err = validatePassword_(password, e);
-  if (err) throw new Error(err);
-  const salt = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
-  const p = props_();
-  p.setProperty('ADMIN_EMAIL', e);
-  p.setProperty('PASSWORD_SALT', salt);
-  p.setProperty('PASSWORD_HASH', hashPassword_(password, salt));
-  p.deleteProperty('API_TOKEN');          // token statis versi 2 dihapus
-  p.deleteProperty('SESSIONS');           // cabut semua sesi lama
-  p.deleteProperty('LOGIN_FAILS');
-  p.deleteProperty('LOGIN_LOCK_UNTIL');
-}
-
-function readSessions_() {
-  try {
-    const raw = props_().getProperty('SESSIONS');
-    const o = raw ? JSON.parse(raw) : {};
-    return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
-  } catch (err) {
-    return {};
-  }
-}
-
-function writeSessions_(o) {
-  props_().setProperty('SESSIONS', JSON.stringify(o));
-}
-
-function pruneSessions_(sessions, now) {
-  Object.keys(sessions).forEach(function (k) {
-    if (!(sessions[k] > now)) delete sessions[k];
-  });
-  const keys = Object.keys(sessions).sort(function (x, y) { return sessions[x] - sessions[y]; });
-  while (keys.length > MAX_SESSIONS) delete sessions[keys.shift()];
-  return sessions;
-}
-
-function createSession_() {
-  const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
-  const now = Date.now();
-  const sessions = pruneSessions_(readSessions_(), now);
-  sessions[sha256Hex_(token)] = now + SESSION_TTL_MS;
-  writeSessions_(pruneSessions_(sessions, now));
-  return { token: token, expiresAt: now + SESSION_TTL_MS };
-}
-
-/** Memeriksa token sesi. Hanya hash token yang disimpan di server. */
-function checkSession_(token) {
-  if (typeof token !== 'string' || token.length < 32 || token.length > 200) return { ok: false };
-  const hash = sha256Hex_(token);
-  const exp = readSessions_()[hash];
-  if (!exp || !(exp > Date.now())) return { ok: false };
-  return { ok: true, hash: hash };
-}
-
-function loginLockResponse_() {
-  const until = Number(props_().getProperty('LOGIN_LOCK_UNTIL') || 0);
-  const now = Date.now();
-  if (until > now) {
-    return fail_('LOCKED', 'Terlalu banyak percobaan gagal. Coba lagi dalam ' + Math.ceil((until - now) / 60000) + ' menit.');
-  }
-  return null;
-}
-
-/** Mencatat satu kegagalan; mengembalikan sisa percobaan, atau 0 jika kini terkunci. */
-function registerLoginFailure_() {
-  const p = props_();
-  const fails = (Number(p.getProperty('LOGIN_FAILS')) || 0) + 1;
-  if (fails >= MAX_LOGIN_FAILS) {
-    p.setProperty('LOGIN_LOCK_UNTIL', String(Date.now() + LOCK_MS));
-    p.setProperty('LOGIN_FAILS', '0');
-    return 0;
-  }
-  p.setProperty('LOGIN_FAILS', String(fails));
-  return MAX_LOGIN_FAILS - fails;
-}
-
-function clearLoginFailures_() {
-  props_().deleteProperty('LOGIN_FAILS');
-  props_().deleteProperty('LOGIN_LOCK_UNTIL');
-}
-
-function failedLoginResponse_(message) {
-  const left = registerLoginFailure_();
-  if (left === 0) return fail_('LOCKED', 'Terlalu banyak percobaan gagal. Login dikunci selama 15 menit.');
-  return fail_('LOGIN_FAILED', message + ' (sisa percobaan: ' + left + ')');
-}
-
-function handleLogin_(ss, body) {
-  const p = props_();
-  const adminEmail = p.getProperty('ADMIN_EMAIL');
-  const hash = p.getProperty('PASSWORD_HASH');
-  const salt = p.getProperty('PASSWORD_SALT');
-  if (!adminEmail || !hash || !salt) {
-    return fail_('CREDENTIALS_NOT_CONFIGURED',
-      'Akun admin belum diatur di server. Di Spreadsheet, buka menu MotoTeach > Atur email & kata sandi admin.');
-  }
-  const locked = loginLockResponse_();
-  if (locked) return locked;
-
-  const email = String(body.email || '').trim().toLowerCase();
-  const password = typeof body.password === 'string' ? body.password.slice(0, MAX_PASSWORD_LEN) : '';
-  // Hash selalu dihitung agar waktu respons tidak membocorkan apakah email benar.
-  const computed = hashPassword_(password, salt);
-  const emailOk = safeEquals_(email, adminEmail);
-  const passOk = safeEquals_(computed, hash);
-
-  if (emailOk && passOk) {
-    clearLoginFailures_();
-    const s = createSession_();
-    appendLog_(ss, 'login', 'berhasil', 'OK');
-    return ok_({ code: 'OK', message: 'Login berhasil', token: s.token, expiresAt: s.expiresAt, email: adminEmail });
-  }
-  appendLog_(ss, 'login', 'gagal', 'FAILED');
-  return failedLoginResponse_('Email atau kata sandi salah.');
-}
-
-function handleLogout_(ss, session) {
-  const sessions = readSessions_();
-  delete sessions[session.hash];
-  writeSessions_(sessions);
-  return ok_({ code: 'OK', message: 'Logout berhasil' });
-}
-
-function handleChangePassword_(ss, body, session) {
-  const p = props_();
-  const adminEmail = p.getProperty('ADMIN_EMAIL');
-  const salt = p.getProperty('PASSWORD_SALT');
-  const hash = p.getProperty('PASSWORD_HASH');
-  if (!adminEmail || !salt || !hash) return fail_('CREDENTIALS_NOT_CONFIGURED', 'Akun admin belum diatur di server.');
-
-  const locked = loginLockResponse_();
-  if (locked) return locked;
-
-  const oldPw = typeof body.oldPassword === 'string' ? body.oldPassword.slice(0, MAX_PASSWORD_LEN) : '';
-  const newPw = typeof body.newPassword === 'string' ? body.newPassword : '';
-  if (!safeEquals_(hashPassword_(oldPw, salt), hash)) {
-    appendLog_(ss, 'changePassword', 'kata sandi lama salah', 'FAILED');
-    return failedLoginResponse_('Kata sandi lama salah.');
-  }
-  const err = validatePassword_(newPw, adminEmail);
-  if (err) return fail_('WEAK_PASSWORD', err);
-  if (newPw === oldPw) return fail_('WEAK_PASSWORD', 'Kata sandi baru harus berbeda dari kata sandi lama.');
-
-  const newSalt = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
-  p.setProperty('PASSWORD_SALT', newSalt);
-  p.setProperty('PASSWORD_HASH', hashPassword_(newPw, newSalt));
-  clearLoginFailures_();
-
-  // Cabut semua sesi lain; pertahankan sesi yang sedang dipakai.
-  const sessions = readSessions_();
-  const keep = {};
-  if (sessions[session.hash]) keep[session.hash] = sessions[session.hash];
-  writeSessions_(keep);
-
-  appendLog_(ss, 'changePassword', 'berhasil; sesi lain dicabut', 'OK');
-  return ok_({ code: 'OK', message: 'Kata sandi berhasil diperbarui. Sesi di perangkat lain dikeluarkan.' });
-}
-
-/* ------------------------------------------------------------------ */
-/* ENDPOINT                                                            */
-/* ------------------------------------------------------------------ */
-
-function doGet(e) {
-  const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'health';
-  if (action === 'health') {
-    return respond_({
-      success: true, code: 'OK', message: 'MotoTeach Google Apps Script API aktif',
-      apiVersion: API_VERSION, credentialsConfigured: !!props_().getProperty('PASSWORD_HASH')
-    });
-  }
-  return fail_('METHOD_NOT_ALLOWED', 'Gunakan permintaan POST untuk operasi ini.');
-}
-
-function doPost(e) {
-  var body;
-  try {
-    body = JSON.parse(e.postData.contents);
-  } catch (err) {
-    return fail_('INVALID_REQUEST', 'Permintaan tidak valid (bukan JSON).');
-  }
-  if (!body || typeof body !== 'object') return fail_('INVALID_REQUEST', 'Permintaan tidak valid.');
-
-  var session = null;
-  if (body.action === 'login') {
-    const pre = loginLockResponse_();    // tolak cepat saat terkunci, tanpa menahan kunci skrip
-    if (pre) return pre;
-  } else {
-    session = checkSession_(body.token);
-    if (!session.ok) return fail_('AUTH_FAILED', 'Sesi login tidak valid atau sudah berakhir. Silakan login ulang.');
-  }
-
-  const lock = LockService.getScriptLock();
-  try {
-    lock.waitLock(20000);
-  } catch (err) {
-    return fail_('BUSY', 'Server sedang memproses permintaan lain. Coba lagi sebentar.');
-  }
-
-  try {
-    const ss = getSS_();
-    if (body.action === 'login') return handleLogin_(ss, body);
-    if (body.action === 'logout') return handleLogout_(ss, session);
-    if (body.action === 'changePassword') return handleChangePassword_(ss, body, session);
-    if (body.action === 'verify') return handleVerify_(ss);
-    if (body.action === 'pullAll') return handlePull_(ss);
-    if (body.action === 'syncAll') return handleSync_(ss, body);
-    return fail_('INVALID_REQUEST', 'Aksi tidak dikenali.');
-  } catch (err) {
-    return fail_('SERVER_ERROR', 'Kesalahan server: ' + String(err));
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-function handleVerify_(ss) {
-  const snap = readSnapshot_(ss);
-  return ok_({ code: 'OK', message: 'Sesi login valid. Terhubung ke Spreadsheet "' + ss.getName() + '".',
-    version: snap.state === 'OK' ? snap.version : 0, apiVersion: API_VERSION });
-}
-
-function handlePull_(ss) {
-  const snap = readSnapshot_(ss);
-  if (snap.state === 'EMPTY') {
-    return ok_({ code: 'EMPTY', message: 'Database cloud belum berisi data.', version: 0 });
-  }
-  if (snap.state === 'CORRUPT') {
-    return fail_('SERVER_CORRUPT', snap.message);
-  }
-  return ok_({ code: 'OK', message: 'Data berhasil dimuat', data: snap.data, version: snap.version, updatedAt: snap.updatedAt });
-}
-
-function handleSync_(ss, body) {
-  const payload = body.payload;
-  const check = validatePayload_(payload);
-  if (!check.ok) return fail_('INVALID_REQUEST', check.message);
-
-  const force = body.force === true;
-  const baseVersion = (body.baseVersion === undefined || body.baseVersion === null) ? null : Number(body.baseVersion);
-  const current = readSnapshot_(ss);
-  const curVersion = current.state === 'OK' ? current.version : 0;
-
-  if (!force) {
-    if (current.state === 'CORRUPT') {
-      return fail_('SERVER_CORRUPT', current.message);
-    }
-    if (baseVersion !== curVersion) {
-      return respond_({ success: false, code: 'CONFLICT', currentVersion: curVersion,
-        updatedAt: current.state === 'OK' ? current.updatedAt : null,
-        message: 'Data cloud sudah berubah sejak sinkronisasi terakhir perangkat ini.' });
-    }
-    if (current.state === 'OK' && hasContent_(current.data) && !hasContent_(payload) && body.allowEmpty !== true) {
-      return fail_('EMPTY_PAYLOAD', 'Ditolak: data yang dikirim kosong, sedangkan cloud berisi data. Gunakan Pull, atau timpa paksa secara sadar dari Pengaturan.');
-    }
-  }
-
-  if (force && current.state !== 'EMPTY') backupToPrev_(ss);
-
-  const now = nowStamp_();
-  const newVersion = curVersion + 1;
-  writeSnapshot_(ss, JSON.stringify(payload), newVersion, now);
-
-  const mirrorErrors = [];
-  MIRRORS.forEach(function (m) {
-    try {
-      mirrorSheet_(ss, m[0], Array.isArray(payload[m[1]]) ? payload[m[1]] : [], now);
-    } catch (err) {
-      mirrorErrors.push(m[0] + ': ' + String(err));
-    }
-  });
-
-  appendLog_(ss, force ? 'syncAll(force)' : 'syncAll', 'versi ' + newVersion,
-    mirrorErrors.length ? 'MIRROR_ERROR' : 'OK');
-
-  return ok_({ code: 'OK', version: newVersion, updatedAt: now, mirrorErrors: mirrorErrors,
-    message: 'Tersinkronisasi ke Google Sheets pada ' + now });
-}
-
-/* ------------------------------------------------------------------ */
-/* SNAPSHOT                                                            */
-/* ------------------------------------------------------------------ */
-
-function readSnapshot_(ss) {
-  const sheet = ss.getSheetByName('RawSnapshot');
-  if (!sheet || sheet.getLastRow() < 2) return { state: 'EMPTY' };
-
-  const values = sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getValues();
-  var meta = null;
-  const chunks = [];
-  values.forEach(function (r) {
-    const key = String(r[0]);
-    if (key === META_KEY) {
-      try { meta = JSON.parse(String(r[1])); } catch (err) { meta = null; }
-    } else if (key === SNAP_KEY) {
-      chunks.push({ idx: 0, text: String(r[1] === null ? '' : r[1]), at: String(r[2]) });
-    } else if (key.indexOf(SNAP_KEY + '#') === 0) {
-      chunks.push({ idx: parseInt(key.split('#')[1], 10) || 0, text: String(r[1] === null ? '' : r[1]), at: String(r[2]) });
-    }
-  });
-
-  if (!chunks.length) return { state: 'EMPTY' };
-  chunks.sort(function (a, b) { return a.idx - b.idx; });
-
-  if (meta && meta.chunks && Number(meta.chunks) !== chunks.length) {
-    return { state: 'CORRUPT', message: 'Snapshot cloud tidak lengkap (jumlah potongan tidak cocok). Cek sheet RawSnapshot dan RawSnapshotPrev.' };
-  }
-
-  const json = chunks.map(function (c) { return c.text; }).join('');
-  if (!json) return { state: 'EMPTY' };
-
-  var data;
-  try {
-    data = JSON.parse(json);
-  } catch (err) {
-    return { state: 'CORRUPT', message: 'Snapshot cloud tidak dapat dibaca (JSON rusak). Cek sheet RawSnapshot dan RawSnapshotPrev.' };
-  }
-  return {
-    state: 'OK',
-    data: data,
-    version: meta ? (Number(meta.version) || 0) : 0,
-    updatedAt: meta ? meta.updatedAt : chunks[0].at
-  };
-}
-
-function writeSnapshot_(ss, json, version, now) {
-  const sheet = ensureSheet_(ss, 'RawSnapshot');
-  const chunks = [];
-  for (var i = 0; i < json.length; i += CHUNK_SIZE) chunks.push(json.substring(i, i + CHUNK_SIZE));
-
-  const rows = [[META_KEY, JSON.stringify({ version: version, updatedAt: now, chunks: chunks.length, chars: json.length }), now]];
-  chunks.forEach(function (c, i) {
-    rows.push([SNAP_KEY + '#' + pad4_(i + 1), c, now]);
-  });
-
-  ensureRows_(sheet, rows.length + 1);
-  const range = sheet.getRange(2, 1, rows.length, 3);
-  range.setNumberFormat('@');          // paksa teks agar potongan JSON tidak diubah menjadi angka/tanggal
-  range.setValues(rows);
-
-  const last = sheet.getLastRow();
-  if (last > rows.length + 1) {          // hapus sisa potongan lama setelah data baru tertulis
-    sheet.getRange(rows.length + 2, 1, last - (rows.length + 1), 3).clearContent();
-  }
-}
-
-function backupToPrev_(ss) {
-  const src = ss.getSheetByName('RawSnapshot');
-  if (!src || src.getLastRow() < 2) return;
-  const dst = ensureSheet_(ss, 'RawSnapshotPrev');
-  const vals = src.getRange(2, 1, src.getLastRow() - 1, 3).getValues();
-  if (dst.getLastRow() > 1) dst.getRange(2, 1, dst.getLastRow() - 1, 3).clearContent();
-  ensureRows_(dst, vals.length + 1);
-  const range = dst.getRange(2, 1, vals.length, 3);
-  range.setNumberFormat('@');
-  range.setValues(vals);
-}
-
-/* ------------------------------------------------------------------ */
-/* SHEET RELASIONAL (cermin untuk dibaca manusia)                      */
-/* ------------------------------------------------------------------ */
-
-function mirrorSheet_(ss, sheetName, records, now) {
-  const sheet = ensureSheet_(ss, sheetName);
-  if (sheet.getLastRow() > 1) sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).clearContent();
-  if (!records.length) return;
-  const rows = records.map(function (item) {
-    var text = JSON.stringify(item);
-    if (text.length > 49000) {
-      text = JSON.stringify({ id: item && item.id, catatan: 'Data terlalu panjang untuk satu sel; lihat sheet RawSnapshot.' });
-    }
-    return [item && item.id ? item.id : '', text, now];
-  });
-  ensureRows_(sheet, rows.length + 1);
-  const range = sheet.getRange(2, 1, rows.length, 3);
-  range.setNumberFormat('@');
-  range.setValues(rows);
-}
-
-/* ------------------------------------------------------------------ */
-/* UTILITAS                                                            */
-/* ------------------------------------------------------------------ */
-
-function getSS_() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) throw new Error('Script ini tidak terikat ke Spreadsheet. Buat dari Spreadsheet: Ekstensi > Apps Script.');
-  return ss;
-}
-
-function ensureSheet_(ss, name) {
-  var sheet = ss.getSheetByName(name);
-  if (!sheet) sheet = ss.insertSheet(name);
-  if (sheet.getLastRow() === 0) {
-    if (name === 'RawSnapshot' || name === 'RawSnapshotPrev') sheet.appendRow(['Key', 'JsonData', 'UpdatedAt']);
-    else if (name === 'ActivityLogs') sheet.appendRow(['ID', 'Timestamp', 'Action', 'Details', 'Status']);
-    else sheet.appendRow(['ID', 'PayloadJSON', 'UpdatedAt']);
-    sheet.getRange(1, 1, 1, sheet.getLastColumn()).setFontWeight('bold').setBackground('#173B70').setFontColor('#FFFFFF');
-    sheet.setFrozenRows(1);
-  }
-  return sheet;
-}
-
-function ensureRows_(sheet, neededRows) {
-  const max = sheet.getMaxRows();
-  if (max < neededRows) sheet.insertRowsAfter(max, neededRows - max);
-}
-
-function appendLog_(ss, action, details, status) {
-  try {
-    const sheet = ensureSheet_(ss, 'ActivityLogs');
-    sheet.appendRow([Utilities.getUuid(), nowStamp_(), action, details, status]);
-    const last = sheet.getLastRow();
-    if (last > MAX_LOG_ROWS + 100) sheet.deleteRows(2, last - MAX_LOG_ROWS - 1);
-  } catch (err) {
-    // Log bersifat pelengkap; kegagalan mencatat log tidak boleh menggagalkan sinkronisasi.
-  }
-}
-
-function validatePayload_(p) {
-  if (!p || typeof p !== 'object' || Array.isArray(p)) return { ok: false, message: 'Payload harus berupa objek.' };
-  if (!p.teacher || typeof p.teacher !== 'object') return { ok: false, message: 'Payload tidak memiliki profil guru (teacher).' };
-  for (var i = 0; i < CONTENT_KEYS.length; i++) {
-    const k = CONTENT_KEYS[i];
-    if (p[k] !== undefined && !Array.isArray(p[k])) return { ok: false, message: 'Koleksi "' + k + '" harus berupa array.' };
-  }
-  if (JSON.stringify(p).length > MAX_PAYLOAD_CHARS) return { ok: false, message: 'Payload terlalu besar.' };
-  return { ok: true };
-}
-
-function hasContent_(p) {
-  if (!p) return false;
-  return CONTENT_KEYS.some(function (k) { return Array.isArray(p[k]) && p[k].length > 0; });
-}
-
-function nowStamp_() {
-  return Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'HH:mm:ssXXX");
-}
-
-function pad4_(n) {
-  return ('0000' + n).slice(-4);
-}
-
-function ok_(obj) {
-  obj.success = true;
-  return respond_(obj);
-}
-
-function fail_(code, message) {
-  return respond_({ success: false, code: code, message: message });
-}
-
-function respond_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
-}`;
-
-// ============================================================================
-// 7. APLIKASI UTAMA (MotoTeach Workspace)
-// ============================================================================
-type PageId =
-  | 'dashboard'
-  | 'identitas'
-  | 'kalender'
-  | 'kelas_siswa'
-  | 'mapel'
-  | 'cp'
-  | 'analisis_cp'
-  | 'tp'
-  | 'atp'
-  | 'prota'
-  | 'promes'
-  | 'modul_ajar'
-  | 'jobsheet'
-  | 'jurnal'
-  | 'presensi'
-  | 'asesmen'
-  | 'analisis_hasil'
-  | 'remedial'
-  | 'pengaturan'
-  | 'panduan';
-
-interface ToastMessage {
-  id: string;
-  type: 'success' | 'error' | 'info';
-  text: string;
-}
-
-interface ConfirmState {
-  open: boolean;
-  title: string;
-  message: string;
-  onConfirm: () => void;
-  confirmLabel?: string;
-  cancelLabel?: string;
-  onCancel?: () => void;
-}
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => readAuthSession() !== null);
@@ -3195,11 +821,46 @@ export default function App() {
                 'Data kelas diperbarui'
               )
             }
-            onDeleteClass={(id) =>
+            onDeleteClass={(id) => {
+              const cls = db.classes.find((c) => c.id === id);
+              const history = usageText([
+                [db.journals.filter((j) => j.classId === id).length, 'jurnal mengajar'],
+                [db.assessments.filter((a) => a.classId === id).length, 'asesmen'],
+                [db.attendances.filter((a) => a.classId === id).length, 'catatan presensi'],
+                [db.modules.filter((m) => m.classId === id).length, 'perencanaan pembelajaran'],
+              ]);
+              if (history) {
+                showToast('error', `Kelas "${cls?.namaKelas || ''}" tidak dapat dihapus karena masih dipakai: ${history}. Hapus atau pindahkan data tersebut dulu agar riwayat tidak hilang.`);
+                return;
+              }
+              const studs = db.students.filter((s) => s.classId === id);
+              const withHistory = studs.filter(
+                (st) =>
+                  db.grades.some((g) => g.studentId === st.id) ||
+                  db.attendances.some((a) => a.studentId === st.id) ||
+                  db.followUps.some((f) => f.studentId === st.id)
+              ).length;
+              if (withHistory > 0) {
+                showToast('error', `Kelas "${cls?.namaKelas || ''}" tidak dapat dihapus: ${withHistory} peserta didik di dalamnya sudah punya nilai, presensi, atau tindak lanjut. Pindahkan atau nonaktifkan mereka dulu.`);
+                return;
+              }
+              if (studs.length > 0) {
+                askConfirm(
+                  'Hapus Kelas dan Peserta Didiknya?',
+                  `Kelas ini memiliki ${studs.length} peserta didik tanpa riwayat nilai atau presensi. Kelas dan seluruh peserta didik di dalamnya akan dihapus.`,
+                  () =>
+                    updateDatabase(
+                      (p) => ({ ...p, classes: p.classes.filter((c) => c.id !== id), students: p.students.filter((s) => s.classId !== id) }),
+                      'Kelas dan peserta didiknya dihapus'
+                    ),
+                  { confirmLabel: 'Ya, Hapus Semua' }
+                );
+                return;
+              }
               askConfirm('Hapus Kelas?', 'Data kelas ini akan dihapus.', () =>
                 updateDatabase((p) => ({ ...p, classes: p.classes.filter((c) => c.id !== id) }), 'Kelas dihapus')
-              )
-            }
+              );
+            }}
             onAddStudent={(st) => updateDatabase((p) => ({ ...p, students: [...p.students, st] }), 'Peserta didik ditambahkan')}
             onUpdateStudent={(st) =>
               updateDatabase(
@@ -3210,11 +871,21 @@ export default function App() {
             onBulkImportStudents={(list) =>
               updateDatabase((p) => ({ ...p, students: [...p.students, ...list] }), `${list.length} peserta didik berhasil diimpor`)
             }
-            onDeleteStudent={(id) =>
+            onDeleteStudent={(id) => {
+              const st = db.students.find((x) => x.id === id);
+              const used = usageText([
+                [db.grades.filter((g) => g.studentId === id).length, 'nilai'],
+                [db.attendances.filter((a) => a.studentId === id).length, 'catatan presensi'],
+                [db.followUps.filter((f) => f.studentId === id).length, 'program remedial/pengayaan'],
+              ]);
+              if (used) {
+                showToast('error', `${st?.namaLengkap || 'Peserta didik'} tidak dapat dihapus karena punya ${used}. Gunakan tombol Nonaktifkan agar riwayat tetap terjaga.`);
+                return;
+              }
               askConfirm('Hapus Peserta Didik?', 'Data peserta didik akan dihapus permanen.', () =>
                 updateDatabase((p) => ({ ...p, students: p.students.filter((s) => s.id !== id) }), 'Peserta didik dihapus')
-              )
-            }
+              );
+            }}
           />
         );
       case 'mapel':
@@ -3230,11 +901,50 @@ export default function App() {
                 'Mata pelajaran diperbarui'
               )
             }
-            onDelete={(id) =>
+            onDelete={(id) => {
+              const sub = db.subjects.find((x) => x.id === id);
+              const used = usageText([
+                [db.cps.filter((x) => x.subjectId === id).length, 'CP'],
+                [db.cpAnalyses.filter((x) => x.subjectId === id).length, 'baris analisis CP'],
+                [db.tps.filter((x) => x.subjectId === id).length, 'TP'],
+                [db.atps.filter((x) => x.subjectId === id).length, 'ATP'],
+                [db.protas.filter((x) => x.subjectId === id).length, 'baris PROTA'],
+                [db.promes.filter((x) => x.subjectId === id).length, 'baris PROMES'],
+                [db.modules.filter((x) => x.subjectId === id).length, 'perencanaan pembelajaran'],
+                [db.journals.filter((x) => x.subjectId === id).length, 'jurnal mengajar'],
+                [db.assessments.filter((x) => x.subjectId === id).length, 'asesmen'],
+              ]);
+              if (used) {
+                showToast('error', `Mata pelajaran "${sub?.namaMapel || ''}" tidak dapat dihapus karena masih dipakai: ${used}. Hapus atau pindahkan data tersebut dulu.`);
+                return;
+              }
               askConfirm('Hapus Mata Pelajaran?', 'Yakin menghapus mata pelajaran ini?', () =>
                 updateDatabase((p) => ({ ...p, subjects: p.subjects.filter((s) => s.id !== id) }), 'Mata pelajaran dihapus')
-              )
-            }
+              );
+            }}
+            onApplyPreset={() => {
+              const targets = db.subjects.filter((x) => kktpPresetFor(x.namaMapel));
+              if (targets.length === 0) {
+                showToast('info', 'Tidak ada mata pelajaran yang namanya cocok dengan formulir KKTP 2026.');
+                return;
+              }
+              askConfirm(
+                'Terapkan Acuan KKTP 2026?',
+                `KKM/TKM dari Formulir Kesepakatan (15 Juni 2026) akan diisikan ke ${targets.length} mata pelajaran: ${targets.map((x) => x.namaMapel).join('; ')}. KKM/TKM yang sudah ada pada mata pelajaran itu diganti. Asesmen yang sudah dibuat tidak berubah.`,
+                () =>
+                  updateDatabase(
+                    (p) => ({
+                      ...p,
+                      subjects: p.subjects.map((x) => {
+                        const pr = kktpPresetFor(x.namaMapel);
+                        return pr ? { ...x, kktpTingkat: { ...pr.values } } : x;
+                      }),
+                    }),
+                    `Acuan KKTP 2026 diterapkan ke ${targets.length} mata pelajaran`
+                  ),
+                { confirmLabel: 'Ya, Terapkan' }
+              );
+            }}
           />
         );
       case 'cp':
@@ -3361,11 +1071,20 @@ export default function App() {
               updateDatabase((p) => ({ ...p, atps: p.atps.map((a) => (a.id === item.id ? item : a)) }), 'Pengaturan ATP diperbarui')
             }
             onReorder={(nextAtps) => updateDatabase((p) => ({ ...p, atps: nextAtps }), 'Urutan ATP diperbarui')}
-            onDelete={(id) =>
+            onDelete={(id) => {
+              const used = usageText([
+                [db.protas.filter((x) => x.atpId === id).length, 'baris PROTA'],
+                [db.promes.filter((x) => x.atpId === id).length, 'baris PROMES'],
+                [db.modules.filter((x) => x.atpId === id).length, 'perencanaan pembelajaran'],
+              ]);
+              if (used) {
+                showToast('error', `TP ini tidak dapat dilepas dari ATP karena masih dipakai: ${used}. Hapus atau ubah data tersebut dulu.`);
+                return;
+              }
               askConfirm('Hapus dari ATP?', 'TP dilepas dari alur ini. TP tetap tersimpan di daftar Tujuan Pembelajaran.', () =>
                 updateDatabase((p) => ({ ...p, atps: p.atps.filter((a) => a.id !== id) }), 'TP dihapus dari ATP')
-              )
-            }
+              );
+            }}
             onOpenPrint={(title, content) => setPrintPreview({ open: true, title, content })}
           />
         );
@@ -4646,6 +2365,7 @@ const CalendarView: React.FC<{
   const [tanggalSelesai, setTanggalSelesai] = useState(todayISO());
   const [kategori, setKategori] = useState<AgendaCategory>('Praktik Bengkel');
   const [keterangan, setKeterangan] = useState('');
+  const [formError, setFormError] = useState('');
 
   const badgeColor: Record<AgendaCategory, string> = {
     'Hari Efektif': 'bg-emerald-100 text-emerald-800',
@@ -4660,6 +2380,7 @@ const CalendarView: React.FC<{
 
   const resetForm = () => {
     setEditingId(null);
+    setFormError('');
     setJudul('');
     setTanggalMulai(todayISO());
     setTanggalSelesai(todayISO());
@@ -4686,6 +2407,15 @@ const CalendarView: React.FC<{
         onSubmit={(e) => {
           e.preventDefault();
           if (!judul.trim()) return;
+          if (!tanggalMulai || !tanggalSelesai) {
+            setFormError('Tanggal mulai dan tanggal selesai wajib diisi.');
+            return;
+          }
+          if (tanggalSelesai < tanggalMulai) {
+            setFormError('Tanggal selesai tidak boleh lebih awal dari tanggal mulai.');
+            return;
+          }
+          setFormError('');
           if (editingId) {
             onUpdate({ id: editingId, judul, tanggalMulai, tanggalSelesai, kategori, semester, keterangan });
           } else {
@@ -4723,6 +2453,11 @@ const CalendarView: React.FC<{
           <label className="block text-xs font-semibold mb-1">Keterangan</label>
           <input className={inputCls} value={keterangan} onChange={(e) => setKeterangan(e.target.value)} placeholder="Catatan tambahan lokasi/kelas..." />
         </div>
+        {formError && (
+          <div className="p-3 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-semibold" role="alert">
+            {formError}
+          </div>
+        )}
         <div className="flex gap-2">
           <button type="submit" className="flex-1 py-2.5 rounded-xl bg-[#173B70] text-white font-semibold text-sm min-h-[44px]">
             {editingId ? 'Simpan Perubahan' : '+ Simpan Agenda'}
@@ -4826,6 +2561,10 @@ const ClassesStudentsView: React.FC<{
   const [studentClassId, setStudentClassId] = useState('');
   const [bulkText, setBulkText] = useState('');
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [studentError, setStudentError] = useState('');
+  const [dupAck, setDupAck] = useState('');
+  const [bulkError, setBulkError] = useState('');
+  const [bulkAck, setBulkAck] = useState('');
 
   const resetClassForm = () => {
     setEditingClassId(null);
@@ -4839,6 +2578,8 @@ const ClassesStudentsView: React.FC<{
     setNis('');
     setNamaSiswa('');
     setJk('L');
+    setStudentError('');
+    setDupAck('');
   };
 
   const inputCls = `w-full px-3.5 py-2.5 rounded-xl border text-sm min-h-[44px] ${
@@ -4874,6 +2615,24 @@ const ClassesStudentsView: React.FC<{
       };
     });
     if (parsed.length > 0) {
+      // NIS ganda dalam satu kelas: diperingatkan dulu, impor baru jalan pada klik kedua
+      const seen = new Set<string>();
+      let dupCount = 0;
+      parsed.forEach((x) => {
+        const k = x.nis.trim();
+        if (seen.has(k) || students.some((s) => s.classId === targetCls && s.nis.trim() === k)) dupCount++;
+        seen.add(k);
+      });
+      const key = `${targetCls}|${parsed.length}|${dupCount}|${bulkText.length}`;
+      if (dupCount > 0 && bulkAck !== key) {
+        setBulkError(
+          `${dupCount} NIS sudah ada di kelas ini atau ganda di dalam daftar tempelan. Periksa kembali, atau klik Proses Impor sekali lagi untuk tetap mengimpor.`
+        );
+        setBulkAck(key);
+        return;
+      }
+      setBulkError('');
+      setBulkAck('');
       onBulkImportStudents(parsed);
       setBulkText('');
       setShowBulkModal(false);
@@ -5008,6 +2767,11 @@ const ClassesStudentsView: React.FC<{
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
             />
+            {bulkError && (
+              <div className="p-3 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-200 text-xs font-semibold" role="alert">
+                {bulkError}
+              </div>
+            )}
             <div className="flex gap-2">
               <button onClick={handleBulkParse} className="px-4 py-2 rounded-xl bg-[#173B70] text-white text-xs font-semibold">
                 Proses Impor
@@ -5024,10 +2788,22 @@ const ClassesStudentsView: React.FC<{
             e.preventDefault();
             const targetCls = studentClassId || classes[0]?.id;
             if (!targetCls || !namaSiswa.trim()) return;
+            const nisClean = nis.trim();
+            const dup = students.find((s) => s.id !== editingStudentId && s.classId === targetCls && s.nis.trim() === nisClean);
+            const dupKey = `${targetCls}|${nisClean}`;
+            if (dup && dupAck !== dupKey) {
+              setStudentError(
+                `NIS ${nisClean} sudah dipakai oleh ${dup.namaLengkap} di kelas ini. Periksa kembali, atau klik tombol simpan sekali lagi untuk tetap menyimpan.`
+              );
+              setDupAck(dupKey);
+              return;
+            }
+            setStudentError('');
+            setDupAck('');
             const existing = students.find((s) => s.id === editingStudentId);
             const payload: Student = {
               id: editingStudentId || uid('std'),
-              nis,
+              nis: nisClean,
               nisn: existing?.nisn || '',
               namaLengkap: namaSiswa,
               jenisKelamin: jk,
@@ -5079,6 +2855,11 @@ const ClassesStudentsView: React.FC<{
             </div>
           </div>
         </form>
+        {studentError && (
+          <div className="p-3 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-200 text-xs font-semibold" role="alert">
+            {studentError}
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-3 pt-2">
           <div className="relative flex-1 min-w-[200px]">
@@ -5117,11 +2898,24 @@ const ClassesStudentsView: React.FC<{
               {filteredStudents.map((st) => (
                 <tr key={st.id}>
                   <td className="p-3 font-mono text-xs">{st.nis}</td>
-                  <td className="p-3 font-semibold">{st.namaLengkap}</td>
+                  <td className="p-3 font-semibold">
+                    {st.namaLengkap}
+                    {st.statusAktif === 'Nonaktif' && (
+                      <span className="ml-2 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-600">Nonaktif</span>
+                    )}
+                  </td>
                   <td className="p-3">{st.jenisKelamin}</td>
                   <td className="p-3">{classes.find((c) => c.id === st.classId)?.namaKelas || '-'}</td>
                   <td className="p-3 text-right">
                     <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateStudent({ ...st, statusAktif: st.statusAktif === 'Aktif' ? 'Nonaktif' : 'Aktif' })}
+                        className="px-2 py-1 rounded-lg border text-[11px] font-semibold min-h-[32px]"
+                        title="Peserta didik nonaktif tidak muncul di presensi, riwayat nilai tetap tersimpan"
+                      >
+                        {st.statusAktif === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -5159,8 +2953,11 @@ const SubjectsView: React.FC<{
   onAdd: (s: Subject) => void;
   onUpdate: (s: Subject) => void;
   onDelete: (id: string) => void;
-}> = ({ subjects, settings, dark, onAdd, onUpdate, onDelete }) => {
+  onApplyPreset: () => void;
+}> = ({ subjects, settings, dark, onAdd, onUpdate, onDelete, onApplyPreset }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [kk, setKk] = useState<KktpForm>(emptyKkForm());
+  const [subjectError, setSubjectError] = useState('');
   const [namaMapel, setNamaMapel] = useState('');
   const [fase, setFase] = useState<'E' | 'F'>('E');
   const [tingkat, setTingkat] = useState<'X' | 'XI' | 'XII'>('X');
@@ -5183,11 +2980,15 @@ const SubjectsView: React.FC<{
     setTingkat('X');
     setJumlahJp(108);
     setKeterangan('');
+    setKk(emptyKkForm());
+    setSubjectError('');
   };
 
   const inputCls = `w-full px-3.5 py-2.5 rounded-xl border text-sm min-h-[44px] ${
     dark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
   }`;
+  const presetMatch = kktpPresetFor(namaMapel);
+  const presetTargets = subjects.filter((x) => kktpPresetFor(x.namaMapel));
 
   return (
     <div className="space-y-6">
@@ -5195,6 +2996,17 @@ const SubjectsView: React.FC<{
         onSubmit={(e) => {
           e.preventDefault();
           if (!namaMapel.trim()) return;
+          const jpNum = Number(jumlahJp);
+          if (!Number.isInteger(jpNum) || jpNum < 1 || jpNum > 1000) {
+            setSubjectError('Alokasi JP harus bilangan bulat antara 1 dan 1000.');
+            return;
+          }
+          const kkRes = parseKktpForm(kk);
+          if (kkRes.error) {
+            setSubjectError(kkRes.error);
+            return;
+          }
+          setSubjectError('');
           const payload: Subject = {
             id: editingId || uid('sub'),
             namaMapel,
@@ -5203,10 +3015,11 @@ const SubjectsView: React.FC<{
             konsentrasiKeahlian: 'Teknik Sepeda Motor',
             fase,
             tingkat,
-            jumlahJp,
+            jumlahJp: jpNum,
             tahunAjaran: settings.tahunAjaran,
             semester: settings.semester,
             keterangan,
+            kktpTingkat: Object.keys(kkRes.data).length ? kkRes.data : undefined,
           };
           if (editingId) {
             onUpdate(payload);
@@ -5289,8 +3102,72 @@ const SubjectsView: React.FC<{
             <p className="text-[11px] text-slate-400 mt-1">Catatan singkat ruang lingkup pembelajaran.</p>
           </div>
 
-          <div className="flex items-end gap-2">
-            <button type="submit" className="flex-1 px-4 py-2.5 rounded-xl bg-[#173B70] hover:bg-blue-900 text-white font-semibold text-sm min-h-[44px]">
+          <div className="md:col-span-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold">KKTP / KKM per tingkat (acuan formulir kesepakatan)</p>
+                <p className="text-[11px] text-slate-400">
+                  KKM = batas nilai ketuntasan terendah; TKM = target di atas KKM. Kosongkan tingkat yang tidak diajarkan.
+                </p>
+              </div>
+              {presetMatch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKk(kktpToForm(presetMatch.values));
+                    setSubjectError('');
+                  }}
+                  className="px-3 py-2 rounded-xl border border-[#178C8C] text-[#178C8C] text-xs font-semibold min-h-[36px]"
+                >
+                  Isi dari formulir KKTP 2026
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {TINGKAT_LIST.map((t) => (
+                <div key={t} className={`p-3 rounded-xl border ${dark ? 'border-slate-700' : 'border-slate-200'}`}>
+                  <p className="text-xs font-bold mb-2">Kelas {t}</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label htmlFor={`kk-${t}-kkm`} className="block text-[11px] font-semibold mb-1">KKM</label>
+                      <input
+                        id={`kk-${t}-kkm`}
+                        type="number"
+                        min={0}
+                        max={100}
+                        className={inputCls}
+                        value={kk[t].kkm}
+                        placeholder="-"
+                        onChange={(e) => setKk((prev) => ({ ...prev, [t]: { ...prev[t], kkm: e.target.value } }))}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`kk-${t}-tkm`} className="block text-[11px] font-semibold mb-1">TKM</label>
+                      <input
+                        id={`kk-${t}-tkm`}
+                        type="number"
+                        min={0}
+                        max={100}
+                        className={inputCls}
+                        value={kk[t].tkm}
+                        placeholder="-"
+                        onChange={(e) => setKk((prev) => ({ ...prev, [t]: { ...prev[t], tkm: e.target.value } }))}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {subjectError && (
+            <div className="md:col-span-4 p-3 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-semibold" role="alert">
+              {subjectError}
+            </div>
+          )}
+
+          <div className="md:col-span-4 flex items-end justify-end gap-2">
+            <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#173B70] hover:bg-blue-900 text-white font-semibold text-sm min-h-[44px]">
               {editingId ? 'Simpan Perubahan' : '+ Tambah Mata Pelajaran'}
             </button>
             {editingId && (
@@ -5301,6 +3178,17 @@ const SubjectsView: React.FC<{
           </div>
         </div>
       </form>
+
+      {presetTargets.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-[#178C8C]/40 bg-[#178C8C]/5 text-xs">
+          <span>
+            Formulir kesepakatan KKTP/KKM (15 Juni 2026) cocok dengan <strong>{presetTargets.length}</strong> mata pelajaran Anda.
+          </span>
+          <button type="button" onClick={onApplyPreset} className="px-3 py-2 rounded-xl bg-[#178C8C] text-white font-semibold min-h-[36px]">
+            Terapkan acuan KKTP 2026
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {subjects.map((sub) => (
@@ -5319,11 +3207,20 @@ const SubjectsView: React.FC<{
                 {sub.konsentrasiKeahlian} • T.A. {sub.tahunAjaran} ({sub.semester})
               </p>
               {sub.keterangan && <p className="text-xs text-slate-400 mt-1">{sub.keterangan}</p>}
+              {TINGKAT_LIST.some((t) => sub.kktpTingkat?.[t]) && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {TINGKAT_LIST.filter((t) => sub.kktpTingkat?.[t])
+                    .map((t) => `Kelas ${t}: KKM ${sub.kktpTingkat?.[t]?.kkm ?? '-'} / TKM ${sub.kktpTingkat?.[t]?.tkm ?? '-'}`)
+                    .join('  |  ')}
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => {
+                  setSubjectError('');
+                  setKk(kktpToForm(sub.kktpTingkat));
                   setEditingId(sub.id);
                   setNamaMapel(sub.namaMapel);
                   setFase(sub.fase);
@@ -6701,6 +4598,7 @@ const ProtaView: React.FC<{
   const [semester, setSemester] = useState<'Ganjil' | 'Genap'>(settings.semester);
   const [bulan, setBulan] = useState('Juli');
   const [jp, setJp] = useState(12);
+  const [formError, setFormError] = useState('');
 
   const totalGanjil = protas.filter((p) => p.semester === 'Ganjil').reduce((s, p) => s + Number(p.alokasiJp), 0);
   const totalGenap = protas.filter((p) => p.semester === 'Genap').reduce((s, p) => s + Number(p.alokasiJp), 0);
@@ -6770,6 +4668,11 @@ const ProtaView: React.FC<{
           e.preventDefault();
           const tp = atps.find((a) => a.id === (atpId || atps[0]?.id));
           if (!tp) return;
+          if (!Number.isInteger(jp) || jp < 1 || jp > 500) {
+            setFormError('Alokasi JP harus bilangan bulat antara 1 dan 500.');
+            return;
+          }
+          setFormError('');
           const payload: ProtaItem = {
             id: editingId || uid('prota'),
             subjectId: tp.subjectId,
@@ -6808,7 +4711,7 @@ const ProtaView: React.FC<{
           ))}
         </select>
         <div className="flex gap-2">
-          <input type="number" className={inputCls} value={jp} onChange={(e) => setJp(Number(e.target.value))} />
+          <input type="number" min={1} max={500} className={inputCls} value={jp} onChange={(e) => setJp(Number(e.target.value))} />
           <button type="submit" className="px-4 py-2.5 rounded-xl bg-[#173B70] text-white font-semibold text-sm shrink-0">
             {editingId ? 'Update' : '+ PROTA'}
           </button>
@@ -6819,6 +4722,11 @@ const ProtaView: React.FC<{
           )}
         </div>
       </form>
+      {formError && (
+        <div className="p-3 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-semibold" role="alert">
+          {formError}
+        </div>
+      )}
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
         <table className="w-full text-sm text-left">
@@ -6890,6 +4798,7 @@ const PromesView: React.FC<{
   const [bulan, setBulan] = useState('Juli');
   const [mingguKe, setMingguKe] = useState(1);
   const [jp, setJp] = useState(6);
+  const [formError, setFormError] = useState('');
   const [jenisMinggu, setJenisMinggu] = useState<'Efektif' | 'Asesmen' | 'Tidak Efektif'>('Efektif');
 
   const resetForm = () => {
@@ -6950,6 +4859,12 @@ const PromesView: React.FC<{
           e.preventDefault();
           const tp = atps.find((a) => a.id === (atpId || atps[0]?.id));
           if (!tp) return;
+          const minJp = jenisMinggu === 'Tidak Efektif' ? 0 : 1;
+          if (!Number.isInteger(jp) || jp < minJp || jp > 60) {
+            setFormError(`JP per minggu harus bilangan bulat antara ${minJp} dan 60.`);
+            return;
+          }
+          setFormError('');
           const payload: PromesItem = {
             id: editingId || uid('prm'),
             protaId: protas[0]?.id || '',
@@ -6994,7 +4909,7 @@ const PromesView: React.FC<{
           <option value="Tidak Efektif">Tidak Efektif</option>
         </select>
         <div className="flex gap-2">
-          <input type="number" className={inputCls} value={jp} onChange={(e) => setJp(Number(e.target.value))} />
+          <input type="number" min={0} max={60} className={inputCls} value={jp} onChange={(e) => setJp(Number(e.target.value))} />
           <button type="submit" className="px-4 py-2.5 rounded-xl bg-[#173B70] text-white font-semibold text-sm shrink-0">
             {editingId ? 'Update' : '+'}
           </button>
@@ -7005,6 +4920,11 @@ const PromesView: React.FC<{
           )}
         </div>
       </form>
+      {formError && (
+        <div className="p-3 rounded-xl bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-semibold" role="alert">
+          {formError}
+        </div>
+      )}
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800">
         <table className="w-full text-sm text-left">
@@ -8438,6 +6358,9 @@ const AssessmentView: React.FC<{
 
   const activeAsm = assessments.find((a) => a.id === (selectedAsmId || assessments[0]?.id));
   const targetStudents = activeAsm ? students.filter((s) => s.classId === activeAsm.classId) : [];
+  const activeSubject = activeAsm ? subjects.find((x) => x.id === activeAsm.subjectId) : undefined;
+  const activeTingkat = activeAsm ? classes.find((c) => c.id === activeAsm.classId)?.tingkat : undefined;
+  const activeKktp = kktpFor(activeSubject, activeTingkat);
 
   const resetForm = () => {
     setEditingId(null);
@@ -8475,18 +6398,27 @@ const AssessmentView: React.FC<{
         onSubmit={(e) => {
           e.preventDefault();
           if (!judul.trim()) return;
+          // Asesmen baru mengambil KKM dari acuan mata pelajaran + tingkat kelas (bukan menyalin asesmen yang sedang dipilih).
+          const base = editingId ? assessments.find((a) => a.id === editingId) : undefined;
+          const subjFinal = subjectId || subjects[0]?.id || '';
+          const clsFinal = classId || classes[0]?.id || '';
+          const refKkm = kktpFor(
+            subjects.find((x) => x.id === subjFinal),
+            classes.find((c) => c.id === clsFinal)?.tingkat
+          )?.kkm;
+          const unchanged = !!base && base.subjectId === subjFinal && base.classId === clsFinal;
           const payload: Assessment = {
             id: editingId || uid('asm'),
             judul,
             jenis,
-            subjectId: subjectId || subjects[0]?.id || '',
-            classId: classId || classes[0]?.id || '',
-            atpId: activeAsm?.atpId || atps[0]?.id || '',
-            tanggal: activeAsm?.tanggal || todayISO(),
-            bobot: activeAsm?.bobot ?? 30,
-            skorMaks: activeAsm?.skorMaks ?? 100,
-            kktp: activeAsm?.kktp ?? defaultKktp,
-            rubrikTsm: activeAsm?.rubrikTsm || { persiapanAlat: 10, penerapanK3: 15, prosedurKerja: 20, alatUkur: 15, hasilPekerjaan: 20, efisiensiWaktu: 10, kerapianArea: 5, pelaporan: 5 },
+            subjectId: subjFinal,
+            classId: clsFinal,
+            atpId: base?.atpId || atps[0]?.id || '',
+            tanggal: base?.tanggal || todayISO(),
+            bobot: base?.bobot ?? 30,
+            skorMaks: base?.skorMaks ?? 100,
+            kktp: unchanged && base ? base.kktp : refKkm ?? base?.kktp ?? defaultKktp,
+            rubrikTsm: base?.rubrikTsm || { persiapanAlat: 10, penerapanK3: 15, prosedurKerja: 20, alatUkur: 15, hasilPekerjaan: 20, efisiensiWaktu: 10, kerapianArea: 5, pelaporan: 5 },
           };
 
           if (editingId) {
@@ -8497,7 +6429,7 @@ const AssessmentView: React.FC<{
           }
           resetForm();
         }}
-        className={`p-5 rounded-2xl border grid grid-cols-1 md:grid-cols-5 gap-3 ${dark ? 'bg-[#13203B] border-slate-800' : 'bg-white border-slate-200'}`}
+        className={`p-5 rounded-2xl border grid grid-cols-1 md:grid-cols-6 gap-3 ${dark ? 'bg-[#13203B] border-slate-800' : 'bg-white border-slate-200'}`}
       >
         <input required className={`${inputCls} md:col-span-2`} placeholder="Judul Asesmen (cth: Uji Praktik Tune Up Injeksi)" value={judul} onChange={(e) => setJudul(e.target.value)} />
         <select className={inputCls} value={jenis} onChange={(e) => setJenis(e.target.value as any)}>
@@ -8507,6 +6439,14 @@ const AssessmentView: React.FC<{
         </select>
         <select className={inputCls} value={classId || classes[0]?.id || ''} onChange={(e) => setClassId(e.target.value)}>
           {classes.map((c) => <option key={c.id} value={c.id}>{c.namaKelas}</option>)}
+        </select>
+        <select
+          className={inputCls}
+          aria-label="Mata pelajaran asesmen"
+          value={subjectId || subjects[0]?.id || ''}
+          onChange={(e) => setSubjectId(e.target.value)}
+        >
+          {subjects.map((x) => <option key={x.id} value={x.id}>{x.namaMapel}</option>)}
         </select>
         <div className="flex gap-2">
           <button type="submit" className="flex-1 px-4 py-2.5 rounded-xl bg-[#173B70] text-white font-semibold text-sm min-h-[44px]">
@@ -8569,7 +6509,7 @@ const AssessmentView: React.FC<{
                     id: uid('grd'),
                     assessmentId: activeAsm.id,
                     studentId: st.id,
-                    nilai: Number(scoreMap[st.id] || 0),
+                    nilai: clampNumber(scoreMap[st.id] ?? 0, 0, activeAsm.skorMaks || 100),
                     catatan: '',
                   }));
                   onSaveGrades(activeAsm.id, list);
@@ -8581,6 +6521,21 @@ const AssessmentView: React.FC<{
             </div>
           </div>
 
+          {activeAsm && (
+            <p className="text-xs text-slate-500">
+              {activeSubject?.namaMapel || 'Mata pelajaran'} • KKTP/KKM asesmen ini: <strong>{activeAsm.kktp}</strong>
+              {activeKktp?.tkm != null && (
+                <>
+                  {' '}• TKM: <strong>{activeKktp.tkm}</strong>
+                </>
+              )}
+              {activeKktp?.kkm != null && activeKktp.kkm !== activeAsm.kktp && (
+                <span className="text-amber-700 dark:text-amber-300">
+                  {' '}• Acuan formulir kelas {activeTingkat}: KKM {activeKktp.kkm} (asesmen ini memakai nilai yang tersimpan saat dibuat; ubah kelas/mata pelajaran lewat Edit untuk menyegarkan)
+                </span>
+              )}
+            </p>
+          )}
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {targetStudents.map((st) => {
               const val = scoreMap[st.id] ?? 0;
@@ -8600,7 +6555,7 @@ const AssessmentView: React.FC<{
                       min={0}
                       max={100}
                       value={val}
-                      onChange={(e) => setScoreMap((prev) => ({ ...prev, [st.id]: Number(e.target.value) }))}
+                      onChange={(e) => setScoreMap((prev) => ({ ...prev, [st.id]: clampNumber(e.target.value, 0, 100) }))}
                       className={`w-24 px-3 py-2 rounded-xl border text-center font-bold text-sm ${dark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}
                     />
                   </div>
@@ -8623,12 +6578,29 @@ const LearningAnalysisView: React.FC<{
   kktpDefault: number;
   onUpdateKktp: (v: number) => void;
   dark: boolean;
-}> = ({ grades, students, classes, kktpDefault, onUpdateKktp, dark }) => {
+}> = ({ assessments, grades, students, classes, kktpDefault, onUpdateKktp, dark }) => {
+  const [kktpText, setKktpText] = useState(String(kktpDefault));
+  const [kktpErr, setKktpErr] = useState('');
+  useEffect(() => {
+    setKktpText(String(kktpDefault));
+  }, [kktpDefault]);
+  const handleKktpChange = (raw: string) => {
+    setKktpText(raw);
+    const t = raw.trim();
+    if (!/^\d{1,3}$/.test(t) || Number(t) > 100) {
+      setKktpErr('Isi angka bulat 0-100.');
+      return;
+    }
+    setKktpErr('');
+    onUpdateKktp(Number(t));
+  };
+  // Ambang ketuntasan tiap nilai mengikuti KKM yang tersimpan pada asesmennya (acuan mata pelajaran + tingkat)
+  const thresholdOf = (assessmentId: string): number => assessments.find((a) => a.id === assessmentId)?.kktp || kktpDefault;
   const values = grades.map((g) => Number(g.nilai));
   const avg = values.length ? (values.reduce((a, b) => a + b, 0) / values.length).toFixed(1) : '0';
   const max = values.length ? Math.max(...values) : 0;
   const min = values.length ? Math.min(...values) : 0;
-  const tuntasCount = values.filter((v) => v >= kktpDefault).length;
+  const tuntasCount = grades.filter((g) => Number(g.nilai) >= thresholdOf(g.assessmentId)).length;
   const persenTuntas = values.length ? Math.round((tuntasCount / values.length) * 100) : 0;
 
   return (
@@ -8636,18 +6608,24 @@ const LearningAnalysisView: React.FC<{
       <div className={`p-5 rounded-2xl border flex flex-wrap items-center justify-between gap-4 ${dark ? 'bg-[#13203B] border-slate-800' : 'bg-white border-slate-200'}`}>
         <div>
           <h3 className="font-bold text-base">Pengaturan Kriteria Ketercapaian Tujuan Pembelajaran (KKTP)</h3>
-          <p className="text-xs text-slate-500">Sesuaikan ambang batas ketuntasan sesuai kebijakan sekolah & karakteristik mata pelajaran TSM.</p>
+          <p className="text-xs text-slate-500">Nilai bawaan ini dipakai bila mata pelajaran belum punya KKM per tingkat. KKM/TKM per mata pelajaran diatur di menu Mata Pelajaran (acuan formulir kesepakatan).</p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs font-semibold">Nilai KKTP:</span>
+          <label htmlFor="kktp-default" className="text-xs font-semibold">Nilai KKTP bawaan:</label>
           <input
-            type="number"
-            min={50}
-            max={95}
-            value={kktpDefault}
-            onChange={(e) => onUpdateKktp(Number(e.target.value))}
+            id="kktp-default"
+            type="text"
+            inputMode="numeric"
+            value={kktpText}
+            aria-invalid={!!kktpErr}
+            onChange={(e) => handleKktpChange(e.target.value)}
             className={`w-20 px-3 py-2 rounded-xl border font-bold text-sm ${dark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-300'}`}
           />
+          {kktpErr && (
+            <span className="text-xs font-semibold text-rose-600 dark:text-rose-300" role="alert">
+              {kktpErr}
+            </span>
+          )}
         </div>
       </div>
 
@@ -8686,12 +6664,15 @@ const LearningAnalysisView: React.FC<{
               {students.map((st) => {
                 const stGrades = grades.filter((g) => g.studentId === st.id);
                 const stAvg = stGrades.length ? Math.round(stGrades.reduce((a, b) => a + Number(b.nilai), 0) / stGrades.length) : 0;
+                const stThreshold = stGrades.length
+                  ? Math.round(stGrades.reduce((a, b) => a + thresholdOf(b.assessmentId), 0) / stGrades.length)
+                  : kktpDefault;
                 const status =
                   stGrades.length === 0
                     ? 'Belum dinilai'
                     : stAvg >= 90
                     ? 'Pengayaan (Tutor Sebaya / Kompetisi LKS)'
-                    : stAvg >= kktpDefault
+                    : stAvg >= stThreshold
                     ? 'Tuntas'
                     : 'Wajib Remedial Praktik/Teori';
                 return (
@@ -8791,7 +6772,7 @@ const FollowUpView: React.FC<{
         </select>
         <input required className={`${inputCls} md:col-span-2`} placeholder="Bentuk Kegiatan (cth: Bimbingan praktik penyetelan katup)" value={program} onChange={(e) => setProgram(e.target.value)} />
         <div className="flex gap-2">
-          <input type="number" className={inputCls} value={nilaiAkhir} onChange={(e) => setNilaiAkhir(Number(e.target.value))} title="Nilai Akhir" />
+          <input type="number" min={0} max={100} className={inputCls} value={nilaiAkhir} onChange={(e) => setNilaiAkhir(clampNumber(e.target.value, 0, 100))} title="Nilai Akhir (0-100)" />
           <button type="submit" className="px-4 py-2.5 rounded-xl bg-[#173B70] text-white font-semibold text-sm shrink-0">
             {editingId ? 'Simpan Perubahan' : '+ Simpan Program'}
           </button>
