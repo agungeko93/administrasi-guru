@@ -30,6 +30,7 @@ import { apiService, isConnectionFailure } from './services/apiService';
 import { clearAuthSession, getAuthToken, readAuthSession, saveAuthSession } from './services/auth';
 import { APP_CONFIG } from './config/appConfig';
 import { resyncAtps } from './utils/curriculum';
+import { navigateToPage, pageFromHash, subscribeToPage } from './utils/navigation';
 import { formatJamID, formatTanggalID } from './utils/date';
 import { DEFAULT_SETTINGS, createEmptyDatabase } from './data/defaults';
 import { createDemoDatabase } from './data/demoData';
@@ -65,7 +66,12 @@ export default function App() {
   if (initialLoadRef.current === null) initialLoadRef.current = loadLocalDatabase();
   const [db, setDb] = useState<WorkspaceDatabase>(() => (initialLoadRef.current as LocalLoadResult).db);
 
-  const [activePage, setActivePage] = useState<PageId>('dashboard');
+  // Halaman aktif mengikuti alamat (#/nama-halaman): refresh tetap di halaman yang sama dan tombol kembali bekerja.
+  const [activePage, setActivePageState] = useState<PageId>(() => pageFromHash(window.location.hash));
+  useEffect(() => subscribeToPage(window, setActivePageState), []);
+  const setActivePage = (id: PageId) => {
+    navigateToPage(window, id);
+  };
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement>(null);
@@ -669,6 +675,13 @@ export default function App() {
       setCollapsedGroups(next);
       writeStored(APP_CONFIG.navGroupsKey, JSON.stringify(next));
     }
+  }, [activePage]);
+
+  // Berpindah halaman (termasuk lewat tombol kembali) menutup pratinjau cetak, menu profil, dan menu samping seluler
+  useEffect(() => {
+    setPrintPreview((p) => (p.open ? { open: false, title: '', content: null } : p));
+    setProfileMenuOpen(false);
+    setMobileDrawerOpen(false);
   }, [activePage]);
 
   const alurCounts: AlurCounts = {
