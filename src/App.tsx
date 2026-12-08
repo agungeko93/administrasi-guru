@@ -1211,7 +1211,6 @@ export default function App() {
             students={db.students}
             assessments={db.assessments}
             grades={db.grades}
-            atps={db.atps}
             kktpDefault={settings.kktpDefault}
             dark={dark}
             onAdd={(fu) => updateDatabase((p) => ({ ...p, followUps: [fu, ...p.followUps] }), 'Program tindak lanjut disimpan')}

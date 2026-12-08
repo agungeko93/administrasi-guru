@@ -24,7 +24,13 @@ export const JournalView: React.FC<{
   const [materi, setMateri] = useState('');
   const [kegiatan, setKegiatan] = useState('');
   const [catatan, setCatatan] = useState('');
+  const [atpId, setAtpId] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+
+  // ATP opsional: hanya ATP milik mata pelajaran yang dipilih. Nilai yang tidak cocok dianggap "tidak dikaitkan".
+  const subjectFinal = subjectId || subjects[0]?.id || '';
+  const availableAtps = atps.filter((a) => a.subjectId === subjectFinal).sort((a, b) => a.urutan - b.urutan);
+  const atpValue = availableAtps.some((a) => a.id === atpId) ? atpId : '';
 
   const inputCls = `w-full px-3.5 py-2.5 rounded-xl border text-sm min-h-[44px] ${
     dark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
@@ -38,6 +44,7 @@ export const JournalView: React.FC<{
   setMateri('');
   setKegiatan('');
   setCatatan('');
+  setAtpId('');
 };
 
 const handleEdit = (item: TeachingJournal) => {
@@ -49,6 +56,7 @@ const handleEdit = (item: TeachingJournal) => {
   setMateri(item.materi);
   setKegiatan(item.kegiatan);
   setCatatan(item.catatan || '');
+  setAtpId(item.atpId || '');
 };
 
   return (
@@ -91,19 +99,20 @@ const handleEdit = (item: TeachingJournal) => {
         onSubmit={(e) => {
           e.preventDefault();
           if (!materi.trim()) return;
+          const base = editingId ? journals.find((j) => j.id === editingId) : undefined;
           const payload: TeachingJournal = {
             id: editingId || uid('jrn'),
             tanggal,
             jamKe,
             classId: classId || classes[0]?.id || '',
             subjectId: subjectId || subjects[0]?.id || '',
-            atpId: atps[0]?.id || '',
+            atpId: atpValue,
             materi,
             kegiatan,
-            hadir: 0,
-            tidakHadir: 0,
+            hadir: base?.hadir ?? 0,
+            tidakHadir: base?.tidakHadir ?? 0,
             catatan,
-            tindakLanjut: '',
+            tindakLanjut: base?.tindakLanjut ?? '',
           };
 
           if (editingId) {
@@ -132,10 +141,28 @@ const handleEdit = (item: TeachingJournal) => {
           </div>
           <div>
             <label className="block text-[11px] font-semibold mb-1">Mata Pelajaran</label>
-            <select className={inputCls} value={subjectId || subjects[0]?.id || ''} onChange={(e) => setSubjectId(e.target.value)}>
+            <select
+              className={inputCls}
+              value={subjectFinal}
+              onChange={(e) => {
+                setSubjectId(e.target.value);
+                setAtpId('');
+              }}
+            >
               {subjects.map((s) => <option key={s.id} value={s.id}>{s.namaMapel}</option>)}
             </select>
           </div>
+        </div>
+        <div>
+          <label htmlFor="jrn-atp" className="block text-[11px] font-semibold mb-1">Tujuan Pembelajaran (ATP) — opsional</label>
+          <select id="jrn-atp" className={inputCls} value={atpValue} onChange={(e) => setAtpId(e.target.value)}>
+            <option value="">{availableAtps.length ? '— Tidak dikaitkan —' : '— Belum ada ATP untuk mata pelajaran ini —'}</option>
+            {availableAtps.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.kodeTp} — {a.tujuanPembelajaran.length > 70 ? `${a.tujuanPembelajaran.slice(0, 70)}…` : a.tujuanPembelajaran}
+              </option>
+            ))}
+          </select>
         </div>
         <div>
           <label className="block text-[11px] font-semibold mb-1">Topik / Materi Pembelajaran Hari Ini *</label>

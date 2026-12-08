@@ -1,5 +1,5 @@
 /** Logika kurikulum: TP, ATP, perencanaan pembelajaran, dan migrasi format lama. */
-import { isRichEmpty, richToPlain } from '../RichTextEditor';
+import { isRichEmpty, richToPlain } from './richText';
 import { APP_CONFIG } from '../config/appConfig';
 import type { ATPItem, CPAnalysis, LearningObjective, LearningOutcome, TeachingModule, WorkspaceDatabase } from '../types';
 

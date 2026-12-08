@@ -1,5 +1,5 @@
 /** Struktur database: normalisasi, migrasi, validasi backup, dan pembanding isi. */
-import { normalizeSpaces } from '../RichTextEditor';
+import { normalizeSpaces } from './richText';
 import { DEFAULT_BIDANG_KEAHLIAN, DIMENSI_PROFIL, cpTextForTp, faseOfTingkat, hasText, inferTingkat, matchDimensi, parseAlokasi } from './curriculum';
 import { createEmptyDatabase } from '../data/defaults';
 import type { ATPItem, BackupCheck, CPAnalysis, LearningObjective, LearningOutcome, Subject, TeachingModule, WorkspaceDatabase } from '../types';

@@ -25,6 +25,7 @@ export const AssessmentView: React.FC<{
   const [jenis, setJenis] = useState<Assessment['jenis']>('Praktik Bengkel');
   const [classId, setClassId] = useState(classes[0]?.id || '');
   const [subjectId, setSubjectId] = useState(subjects[0]?.id || '');
+  const [atpId, setAtpId] = useState('');
   const [selectedAsmId, setSelectedAsmId] = useState<string>(assessments[0]?.id || '');
   const [scoreMap, setScoreMap] = useState<Record<string, number>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -35,12 +36,18 @@ export const AssessmentView: React.FC<{
   const activeTingkat = activeAsm ? classes.find((c) => c.id === activeAsm.classId)?.tingkat : undefined;
   const activeKktp = kktpFor(activeSubject, activeTingkat);
 
+  // ATP opsional: hanya ATP milik mata pelajaran yang dipilih. Nilai yang tidak cocok dianggap "tidak dikaitkan".
+  const subjectFormId = subjectId || subjects[0]?.id || '';
+  const availableAtps = atps.filter((a) => a.subjectId === subjectFormId).sort((a, b) => a.urutan - b.urutan);
+  const atpValue = availableAtps.some((a) => a.id === atpId) ? atpId : '';
+
   const resetForm = () => {
     setEditingId(null);
     setJudul('');
     setJenis('Praktik Bengkel');
     setClassId(classes[0]?.id || '');
     setSubjectId(subjects[0]?.id || '');
+    setAtpId('');
   };
 
   const handleEdit = (item: Assessment) => {
@@ -49,6 +56,7 @@ export const AssessmentView: React.FC<{
     setJenis(item.jenis);
     setClassId(item.classId);
     setSubjectId(item.subjectId);
+    setAtpId(item.atpId || '');
   };
 
   useEffect(() => {
@@ -86,7 +94,7 @@ export const AssessmentView: React.FC<{
             jenis,
             subjectId: subjFinal,
             classId: clsFinal,
-            atpId: base?.atpId || atps[0]?.id || '',
+            atpId: atpValue,
             tanggal: base?.tanggal || todayISO(),
             bobot: base?.bobot ?? 30,
             skorMaks: base?.skorMaks ?? 100,
@@ -114,14 +122,30 @@ export const AssessmentView: React.FC<{
           {classes.map((c) => <option key={c.id} value={c.id}>{c.namaKelas}</option>)}
         </select>
         <select
-          className={inputCls}
+          className={`${inputCls} md:col-span-2`}
           aria-label="Mata pelajaran asesmen"
-          value={subjectId || subjects[0]?.id || ''}
-          onChange={(e) => setSubjectId(e.target.value)}
+          value={subjectFormId}
+          onChange={(e) => {
+            setSubjectId(e.target.value);
+            setAtpId('');
+          }}
         >
           {subjects.map((x) => <option key={x.id} value={x.id}>{x.namaMapel}</option>)}
         </select>
-        <div className="flex gap-2">
+        <select
+          className={`${inputCls} md:col-span-4`}
+          aria-label="Tujuan pembelajaran (ATP) asesmen, opsional"
+          value={atpValue}
+          onChange={(e) => setAtpId(e.target.value)}
+        >
+          <option value="">{availableAtps.length ? '— ATP: tidak dikaitkan —' : '— Belum ada ATP untuk mata pelajaran ini —'}</option>
+          {availableAtps.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.kodeTp} — {a.tujuanPembelajaran.length > 70 ? `${a.tujuanPembelajaran.slice(0, 70)}…` : a.tujuanPembelajaran}
+            </option>
+          ))}
+        </select>
+        <div className="flex gap-2 md:col-span-2">
           <button type="submit" className="flex-1 px-4 py-2.5 rounded-xl bg-[#173B70] text-white font-semibold text-sm min-h-[44px]">
             {editingId ? 'Simpan Perubahan Asesmen' : '+ Buat Asesmen'}
           </button>

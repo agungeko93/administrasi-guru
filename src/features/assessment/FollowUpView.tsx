@@ -1,7 +1,7 @@
 /** Layar Remedial dan Pengayaan. */
 import React, { useState } from 'react';
 import { Edit3, Trash2 } from 'lucide-react';
-import type { ATPItem, Assessment, FollowUpRecord, GradeRecord, Student } from '../../types';
+import type { Assessment, FollowUpRecord, GradeRecord, Student } from '../../types';
 import { todayISO } from '../../utils/date';
 import { clampNumber } from '../../utils/format';
 import { uid } from '../../utils/id';
@@ -11,22 +11,29 @@ export const FollowUpView: React.FC<{
   students: Student[];
   assessments: Assessment[];
   grades: GradeRecord[];
-  atps: ATPItem[];
   kktpDefault: number;
   dark: boolean;
   onAdd: (f: FollowUpRecord) => void;
   onUpdate: (f: FollowUpRecord) => void;
   onDelete: (id: string) => void;
-}> = ({ followUps, students, assessments, grades, atps, dark, onAdd, onUpdate, onDelete }) => {
+}> = ({ followUps, students, assessments, grades, dark, onAdd, onUpdate, onDelete }) => {
   const [studentId, setStudentId] = useState(students?.[0]?.id || '');
   const [jenis, setJenis] = useState<'Remedial' | 'Pengayaan'>('Remedial');
+  const [assessmentId, setAssessmentId] = useState('');
   const [program, setProgram] = useState('');
   const [nilaiAkhir, setNilaiAkhir] = useState(80);
   const [editingId, setEditingId] = useState<string | null>(null);
 
+  // Asesmen terkait dipilih dari asesmen yang nilainya sudah ada untuk peserta didik itu; nilai awal dan ATP diturunkan darinya.
+  const studentFinal = studentId || students?.[0]?.id || '';
+  const gradeOf = (asmId: string): number | undefined => grades.find((g) => g.assessmentId === asmId && g.studentId === studentFinal)?.nilai;
+  const studentAsms = assessments.filter((a) => gradeOf(a.id) !== undefined);
+  const asmValue = studentAsms.some((a) => a.id === assessmentId) ? assessmentId : studentAsms[0]?.id || '';
+
   const resetForm = () => {
     setEditingId(null);
     setStudentId(students?.[0]?.id || '');
+    setAssessmentId('');
     setJenis('Remedial');
     setProgram('');
     setNilaiAkhir(80);
@@ -35,6 +42,7 @@ export const FollowUpView: React.FC<{
   const handleEdit = (item: FollowUpRecord) => {
     setEditingId(item.id);
     setStudentId(item.studentId);
+    setAssessmentId(item.assessmentId || '');
     setJenis(item.jenis);
     setProgram(item.program);
     setNilaiAkhir(item.nilaiAkhir);
@@ -51,16 +59,16 @@ export const FollowUpView: React.FC<{
           e.preventDefault();
           const targetSt = studentId || students?.[0]?.id;
           if (!targetSt || !program.trim()) return;
-          const prevGrade = grades.find((g) => g.studentId === targetSt)?.nilai || 0;
+          const chosenAsm = assessments.find((a) => a.id === asmValue);
           const existingItem = editingId ? followUps.find((f) => f.id === editingId) : undefined;
 
           const payload: FollowUpRecord = {
             id: editingId || uid('fu'),
             studentId: targetSt,
-            assessmentId: existingItem?.assessmentId || assessments?.[0]?.id || '',
-            atpId: existingItem?.atpId || atps?.[0]?.id || '',
+            assessmentId: asmValue,
+            atpId: chosenAsm?.atpId || '',
             jenis,
-            nilaiAwal: existingItem?.nilaiAwal ?? prevGrade,
+            nilaiAwal: chosenAsm ? gradeOf(chosenAsm.id) ?? 0 : existingItem?.nilaiAwal ?? 0,
             program,
             tanggalPelaksanaan: existingItem?.tanggalPelaksanaan || todayISO(),
             nilaiAkhir,
@@ -76,16 +84,38 @@ export const FollowUpView: React.FC<{
         }}
         className={`p-5 rounded-2xl border grid grid-cols-1 md:grid-cols-5 gap-3 ${dark ? 'bg-[#13203B] border-slate-800' : 'bg-white border-slate-200'}`}
       >
-        <select className={inputCls} value={studentId || students?.[0]?.id || ''} onChange={(e) => setStudentId(e.target.value)}>
+        <select
+          className={inputCls}
+          aria-label="Peserta didik"
+          value={studentFinal}
+          onChange={(e) => {
+            setStudentId(e.target.value);
+            setAssessmentId('');
+          }}
+        >
           {students.map((s) => <option key={s.id} value={s.id}>{s.namaLengkap}</option>)}
         </select>
-        <select className={inputCls} value={jenis} onChange={(e) => setJenis(e.target.value as any)}>
+        <select className={inputCls} aria-label="Jenis program" value={jenis} onChange={(e) => setJenis(e.target.value as any)}>
           <option value="Remedial">Program Remedial</option>
           <option value="Pengayaan">Program Pengayaan</option>
         </select>
+        <select
+          className={`${inputCls} md:col-span-2`}
+          aria-label="Asesmen terkait"
+          value={asmValue}
+          onChange={(e) => setAssessmentId(e.target.value)}
+        >
+          <option value="">{studentAsms.length ? '— Asesmen: tidak dikaitkan —' : '— Peserta didik ini belum punya nilai —'}</option>
+          {studentAsms.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.judul} (nilai {gradeOf(a.id)})
+            </option>
+          ))}
+        </select>
         <input required className={`${inputCls} md:col-span-2`} placeholder="Bentuk Kegiatan (cth: Bimbingan praktik penyetelan katup)" value={program} onChange={(e) => setProgram(e.target.value)} />
-        <div className="flex gap-2">
-          <input type="number" min={0} max={100} className={inputCls} value={nilaiAkhir} onChange={(e) => setNilaiAkhir(clampNumber(e.target.value, 0, 100))} title="Nilai Akhir (0-100)" />
+        <div className="flex flex-wrap items-center gap-2 md:col-span-6 md:justify-end">
+          <label htmlFor="fu-nilai-akhir" className="text-xs font-semibold">Nilai akhir</label>
+          <input id="fu-nilai-akhir" type="number" min={0} max={100} className={`${inputCls} w-24`} value={nilaiAkhir} onChange={(e) => setNilaiAkhir(clampNumber(e.target.value, 0, 100))} title="Nilai Akhir (0-100)" />
           <button type="submit" className="px-4 py-2.5 rounded-xl bg-[#173B70] text-white font-semibold text-sm shrink-0">
             {editingId ? 'Simpan Perubahan' : '+ Simpan Program'}
           </button>
