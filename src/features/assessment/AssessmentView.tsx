@@ -6,6 +6,8 @@ import { todayISO } from '../../utils/date';
 import { clampNumber } from '../../utils/format';
 import { uid } from '../../utils/id';
 import { kktpFor } from '../../utils/kktp';
+import { DEFAULT_RUBRIC_WEIGHTS } from '../../utils/rubric';
+import { PracticalRubricPanel } from './PracticalRubricPanel';
 
 export const AssessmentView: React.FC<{
   assessments: Assessment[];
@@ -29,6 +31,7 @@ export const AssessmentView: React.FC<{
   const [selectedAsmId, setSelectedAsmId] = useState<string>(assessments[0]?.id || '');
   const [scoreMap, setScoreMap] = useState<Record<string, number>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [inputMode, setInputMode] = useState<'langsung' | 'rubrik'>('langsung');
 
   const activeAsm = assessments.find((a) => a.id === (selectedAsmId || assessments[0]?.id));
   const targetStudents = activeAsm ? students.filter((s) => s.classId === activeAsm.classId) : [];
@@ -69,6 +72,15 @@ export const AssessmentView: React.FC<{
     setScoreMap(next);
   }, [activeAsm?.id, students.length]);
 
+  // Mode awal: rubrik bila asesmen ini sudah punya rincian rubrik, atau praktik bengkel yang belum punya nilai sama sekali.
+  // Asesmen berisi nilai langsung tidak dialihkan otomatis agar nilai yang sudah ada tidak tertimpa.
+  useEffect(() => {
+    if (!activeAsm) return;
+    const own = grades.filter((g) => g.assessmentId === activeAsm.id);
+    const hasRubric = own.some((g) => g.detailRubrik && Object.keys(g.detailRubrik).length > 0);
+    setInputMode(hasRubric || (activeAsm.jenis === 'Praktik Bengkel' && own.length === 0) ? 'rubrik' : 'langsung');
+  }, [activeAsm?.id]);
+
   const inputCls = `w-full px-3.5 py-2.5 rounded-xl border text-sm min-h-[44px] ${
     dark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
   }`;
@@ -99,7 +111,7 @@ export const AssessmentView: React.FC<{
             bobot: base?.bobot ?? 30,
             skorMaks: base?.skorMaks ?? 100,
             kktp: unchanged && base ? base.kktp : refKkm ?? base?.kktp ?? defaultKktp,
-            rubrikTsm: base?.rubrikTsm || { persiapanAlat: 10, penerapanK3: 15, prosedurKerja: 20, alatUkur: 15, hasilPekerjaan: 20, efisiensiWaktu: 10, kerapianArea: 5, pelaporan: 5 },
+            rubrikTsm: base?.rubrikTsm || { ...DEFAULT_RUBRIC_WEIGHTS },
           };
 
           if (editingId) {
@@ -198,23 +210,31 @@ export const AssessmentView: React.FC<{
                   </button>
                 </div>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!activeAsm) return;
-                  const list: GradeRecord[] = targetStudents.map((st) => ({
-                    id: uid('grd'),
-                    assessmentId: activeAsm.id,
-                    studentId: st.id,
-                    nilai: clampNumber(scoreMap[st.id] ?? 0, 0, activeAsm.skorMaks || 100),
-                    catatan: '',
-                  }));
-                  onSaveGrades(activeAsm.id, list);
-                }}
-                className="px-5 py-2.5 rounded-xl bg-[#178C8C] text-white text-xs font-bold min-h-[44px]"
-              >
-                Simpan Semua Nilai
-              </button>
+              {inputMode === 'langsung' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!activeAsm) return;
+                    const list: GradeRecord[] = targetStudents.map((st) => {
+                      const prev = grades.find((g) => g.assessmentId === activeAsm.id && g.studentId === st.id);
+                      const nilai = clampNumber(scoreMap[st.id] ?? 0, 0, activeAsm.skorMaks || 100);
+                      return {
+                        id: prev?.id || uid('grd'),
+                        assessmentId: activeAsm.id,
+                        studentId: st.id,
+                        nilai,
+                        // rincian rubrik hanya dipertahankan bila nilainya tidak diubah
+                        detailRubrik: prev && prev.nilai === nilai ? prev.detailRubrik : undefined,
+                        catatan: prev?.catatan || '',
+                      };
+                    });
+                    onSaveGrades(activeAsm.id, list);
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-[#178C8C] text-white text-xs font-bold min-h-[44px]"
+                >
+                  Simpan Semua Nilai
+                </button>
+              )}
             </div>
           </div>
 
@@ -233,6 +253,39 @@ export const AssessmentView: React.FC<{
               )}
             </p>
           )}
+          {activeAsm && (
+            <div role="group" aria-label="Cara input nilai" className="inline-flex gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800 w-fit">
+              {(
+                [
+                  ['langsung', 'Nilai langsung'],
+                  ['rubrik', 'Rubrik praktik'],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={inputMode === mode}
+                  onClick={() => setInputMode(mode)}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold min-h-[40px] transition-all ${
+                    inputMode === mode ? 'bg-[#173B70] text-white shadow-xs' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {inputMode === 'rubrik' && activeAsm ? (
+            <PracticalRubricPanel
+              assessment={activeAsm}
+              students={targetStudents}
+              grades={grades}
+              kktp={activeAsm.kktp || defaultKktp}
+              dark={dark}
+              onSave={(list) => onSaveGrades(activeAsm.id, list)}
+              onUpdateWeights={(w) => onUpdate({ ...activeAsm, rubrikTsm: w })}
+            />
+          ) : (
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {targetStudents.map((st) => {
               const val = scoreMap[st.id] ?? 0;
@@ -260,6 +313,7 @@ export const AssessmentView: React.FC<{
               );
             })}
           </div>
+          )}
         </div>
       )}
     </div>
