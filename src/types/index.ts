@@ -378,6 +378,26 @@ export interface K3Session {
   updatedAt: string; // ISO 8601
 }
 
+// ---- Logbook praktik: catatan pekerjaan praktik per peserta didik atau kelompok ----
+export type LogbookResult = 'Selesai sesuai standar' | 'Selesai perlu perbaikan' | 'Belum selesai';
+
+export interface LogbookEntry {
+  id: string;
+  tanggal: string; // YYYY-MM-DD (Asia/Jakarta)
+  classId: string;
+  jenis: 'Individu' | 'Kelompok';
+  namaKelompok: string; // hanya untuk jenis Kelompok
+  studentIds: string[]; // Individu: satu orang; Kelompok: semua anggota
+  jobsheetId: string; // opsional ('' = tidak dikaitkan)
+  materi: string;
+  pekerjaan: string; // uraian pekerjaan praktik
+  durasiMenit: number; // lama praktik, berlaku untuk tiap peserta didik yang tercatat
+  hasil: LogbookResult;
+  catatanGuru: string;
+  fotoLinks: string[]; // tautan https (mis. Google Drive); foto tidak disimpan di dalam data aplikasi
+  updatedAt: string; // ISO 8601
+}
+
 export interface WorkspaceDatabase {
   teacher: TeacherProfile;
   calendar: CalendarEvent[];
@@ -398,6 +418,7 @@ export interface WorkspaceDatabase {
   grades: GradeRecord[];
   followUps: FollowUpRecord[];
   k3Sessions: K3Session[];
+  logbookEntries: LogbookEntry[];
   lastUpdated: string;
   isDemoData?: boolean;
 }
@@ -478,6 +499,7 @@ export type PageId =
   | 'jurnal'
   | 'presensi'
   | 'k3'
+  | 'logbook'
   | 'asesmen'
   | 'analisis_hasil'
   | 'remedial'

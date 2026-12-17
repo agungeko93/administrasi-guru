@@ -3,12 +3,14 @@ import { normalizeSpaces } from './richText';
 import { DEFAULT_BIDANG_KEAHLIAN, DIMENSI_PROFIL, cpTextForTp, faseOfTingkat, hasText, inferTingkat, matchDimensi, parseAlokasi } from './curriculum';
 import { createEmptyDatabase } from '../data/defaults';
 import { normalizeK3Sessions } from './k3';
+import { normalizeLogbookEntries } from './logbook';
 import type { ATPItem, BackupCheck, CPAnalysis, LearningObjective, LearningOutcome, Subject, TeachingModule, WorkspaceDatabase } from '../types';
 
 export const DATA_COLLECTIONS = [
   'calendar', 'classes', 'students', 'subjects', 'cps', 'cpAnalyses', 'atps',
   'protas', 'promes', 'modules', 'jobsheets', 'journals', 'attendances',
   'assessments', 'grades', 'followUps', 'tps', 'k3Sessions',
+  'logbookEntries',
 ] as const;
 
 // Apakah database berisi data pengguna (bukan sekadar kerangka kosong)?
@@ -150,6 +152,7 @@ export const normalizeWorkspace = (raw: any): WorkspaceDatabase | null => {
     if (!Array.isArray(merged[k])) merged[k] = [];
   });
   merged.k3Sessions = normalizeK3Sessions(merged.k3Sessions);
+  merged.logbookEntries = normalizeLogbookEntries(merged.logbookEntries);
   return cleanSpacesDeep(migrateTeachingModules(migrateLearningObjectives(merged))) as WorkspaceDatabase;
 };
 
@@ -173,6 +176,7 @@ export const COLLECTION_LABELS: Record<string, string> = {
   grades: 'nilai',
   followUps: 'remedial/pengayaan',
   k3Sessions: 'sesi checklist K3',
+  logbookEntries: 'catatan logbook praktik',
 };
 
 export const validateBackup = (raw: any): BackupCheck => {
@@ -217,6 +221,10 @@ export const validateBackup = (raw: any): BackupCheck => {
     const badEntries = raw.k3Sessions.filter((x: any) => x && typeof x === 'object' && x.entries !== undefined && !Array.isArray(x.entries)).length;
     if (badEntries) errors.push(`${badEntries} sesi checklist K3 memiliki isian "entries" yang bukan daftar.`);
   }
+  if (Array.isArray(raw.logbookEntries)) {
+    const badIds = raw.logbookEntries.filter((x: any) => x && typeof x === 'object' && x.studentIds !== undefined && !Array.isArray(x.studentIds)).length;
+    if (badIds) errors.push(`${badIds} catatan logbook memiliki isian "studentIds" yang bukan daftar.`);
+  }
   if (errors.length) return { ok: false, errors, warnings, summary: '', db: null };
 
   const db = normalizeWorkspace(raw);
@@ -235,6 +243,12 @@ export const validateBackup = (raw: any): BackupCheck => {
   const orphanK3Student = k3Sessions.reduce((n, x) => n + x.entries.filter((e: any) => !studentIds.has(e.studentId)).length, 0);
   if (orphanK3Class) warnings.push(`${orphanK3Class} sesi checklist K3 merujuk kelas yang tidak ada di file.`);
   if (orphanK3Student) warnings.push(`${orphanK3Student} penilaian K3 merujuk peserta didik yang tidak ada di file.`);
+
+  const logbook: any[] = any.logbookEntries || [];
+  const orphanLogClass = logbook.filter((x) => !classIds.has(x.classId)).length;
+  const orphanLogStudent = logbook.reduce((n, x) => n + x.studentIds.filter((id: string) => !studentIds.has(id)).length, 0);
+  if (orphanLogClass) warnings.push(`${orphanLogClass} catatan logbook merujuk kelas yang tidak ada di file.`);
+  if (orphanLogStudent) warnings.push(`${orphanLogStudent} rujukan peserta didik pada logbook tidak ada di file.`);
 
   const parts = DATA_COLLECTIONS.filter((k) => Array.isArray(any[k]) && any[k].length > 0).map(
     (k) => `${any[k].length} ${COLLECTION_LABELS[k] || k}`

@@ -17,9 +17,10 @@ export const APPS_SCRIPT_CODE_BUNDLE = `/**
  *
  * v3.2.0: koleksi k3Sessions (checklist K3 praktik) ikut dihitung sebagai data dan dicerminkan
  *         ke sheet K3Sessions. Data tetap tersimpan utuh di RawSnapshot.
+ * v3.3.0: koleksi logbookEntries (logbook praktik) diperlakukan sama, dicerminkan ke sheet LogbookEntries.
  */
 
-const API_VERSION = '3.2.0';
+const API_VERSION = '3.3.0';
 const TZ = 'Asia/Jakarta';
 const CHUNK_SIZE = 40000;
 const SNAP_KEY = 'PRIMARY_WORKSPACE';
@@ -41,7 +42,7 @@ const SHEET_NAMES = [
   'CPAnalysis', 'LearningObjectives', 'ATP', 'PROTA',
   'PROMES', 'TeachingModules', 'Jobsheets', 'TeachingJournal',
   'Attendance', 'Assessments', 'AssessmentItems', 'Grades',
-  'Remedial', 'Enrichment', 'K3Sessions', 'ActivityLogs', 'RawSnapshot', 'RawSnapshotPrev'
+  'Remedial', 'Enrichment', 'K3Sessions', 'LogbookEntries', 'ActivityLogs', 'RawSnapshot', 'RawSnapshotPrev'
 ];
 
 // [nama sheet, kunci koleksi pada payload]
@@ -50,14 +51,16 @@ const MIRRORS = [
   ['LearningOutcomes', 'cps'], ['ATP', 'atps'], ['TeachingModules', 'modules'],
   ['Jobsheets', 'jobsheets'], ['TeachingJournal', 'journals'],
   ['Attendance', 'attendances'], ['Assessments', 'assessments'], ['Grades', 'grades'],
-  ['LearningObjectives', 'tps'], ['K3Sessions', 'k3Sessions']
+  ['LearningObjectives', 'tps'], ['K3Sessions', 'k3Sessions'],
+  ['LogbookEntries', 'logbookEntries']
 ];
 
 // Koleksi yang dipakai untuk menentukan "payload berisi data atau kosong"
 const CONTENT_KEYS = [
   'calendar', 'classes', 'students', 'subjects', 'cps', 'cpAnalyses', 'atps',
   'protas', 'promes', 'modules', 'jobsheets', 'journals', 'attendances',
-  'assessments', 'grades', 'followUps', 'tps', 'k3Sessions'
+  'assessments', 'grades', 'followUps', 'tps', 'k3Sessions',
+  'logbookEntries'
 ];
 
 /* ------------------------------------------------------------------ */

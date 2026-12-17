@@ -13,8 +13,10 @@ describe('kode Apps Script', () => {
     expect([...keys].sort()).toEqual([...DATA_COLLECTIONS].sort());
   });
 
-  it('sheet K3Sessions dibuat dan dicerminkan', () => {
+  it('sheet K3Sessions dan LogbookEntries dibuat dan dicerminkan', () => {
     expect(APPS_SCRIPT_CODE_BUNDLE).toContain("'K3Sessions'");
+    expect(APPS_SCRIPT_CODE_BUNDLE).toContain("'LogbookEntries'");
     expect(APPS_SCRIPT_CODE_BUNDLE).toContain("['K3Sessions', 'k3Sessions']");
+    expect(APPS_SCRIPT_CODE_BUNDLE).toContain("['LogbookEntries', 'logbookEntries']");
   });
 });

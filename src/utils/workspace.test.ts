@@ -197,3 +197,46 @@ describe('checklist K3 pada database', () => {
     expect(r.warnings.some((w) => w.includes('penilaian K3 merujuk peserta didik'))).toBe(true);
   });
 });
+
+describe('logbook praktik pada database', () => {
+  const catatan = (over: any = {}) => ({
+    id: 'log-1', tanggal: '2026-08-10', classId: 'cls-xi-tsm-1', jenis: 'Individu', namaKelompok: '', studentIds: ['std-01'], jobsheetId: '',
+    materi: '', pekerjaan: 'menyetel katup', durasiMenit: 90, hasil: 'Selesai sesuai standar', catatanGuru: '', fotoLinks: [], updatedAt: '', ...over,
+  });
+
+  it('database lama tanpa logbookEntries dimuat sebagai daftar kosong', () => {
+    const lama: any = clone(createDemoDatabase());
+    delete lama.logbookEntries;
+    expect(normalizeWorkspace(lama)?.logbookEntries).toEqual([]);
+  });
+
+  it('logbookEntries termasuk koleksi data: hasUserData benar bila hanya itu yang terisi', () => {
+    expect(DATA_COLLECTIONS).toContain('logbookEntries');
+    const db = createEmptyDatabase();
+    expect(hasUserData({ ...db, logbookEntries: [catatan()] as any })).toBe(true);
+  });
+
+  it('normalisasi membuang tautan berbahaya dari data cloud/backup', () => {
+    const raw: any = { ...clone(createDemoDatabase()), logbookEntries: [catatan({ fotoLinks: ['javascript:alert(1)', 'https://a.com/1'] })] };
+    expect(normalizeWorkspace(raw)?.logbookEntries[0].fotoLinks).toEqual(['https://a.com/1']);
+  });
+
+  it('validateBackup: catatan sah diterima dan masuk ringkasan', () => {
+    const r = validateBackup({ ...clone(createDemoDatabase()), logbookEntries: [catatan()] } as any);
+    expect(r.ok).toBe(true);
+    expect(r.summary).toContain('1 catatan logbook praktik');
+    expect(r.warnings.filter((w) => w.includes('logbook'))).toEqual([]);
+  });
+
+  it('validateBackup: menolak studentIds yang bukan daftar dan catatan tanpa id', () => {
+    expect(validateBackup({ ...clone(createDemoDatabase()), logbookEntries: [catatan({ studentIds: 'rusak' })] } as any).ok).toBe(false);
+    expect(validateBackup({ ...clone(createDemoDatabase()), logbookEntries: [catatan({ id: '' })] } as any).ok).toBe(false);
+  });
+
+  it('validateBackup: memperingatkan rujukan kelas dan peserta didik yang tidak ada', () => {
+    const r = validateBackup({ ...clone(createDemoDatabase()), logbookEntries: [catatan({ classId: 'hilang', studentIds: ['siswa-hilang'] })] } as any);
+    expect(r.ok).toBe(true);
+    expect(r.warnings.some((w) => w.includes('catatan logbook merujuk kelas'))).toBe(true);
+    expect(r.warnings.some((w) => w.includes('rujukan peserta didik pada logbook'))).toBe(true);
+  });
+});

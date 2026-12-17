@@ -19,6 +19,7 @@ const PAGE_ID_MAP: Record<PageId, true> = {
   jurnal: true,
   presensi: true,
   k3: true,
+  logbook: true,
   asesmen: true,
   analisis_hasil: true,
   remedial: true,
