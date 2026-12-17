@@ -2,12 +2,13 @@
 import { normalizeSpaces } from './richText';
 import { DEFAULT_BIDANG_KEAHLIAN, DIMENSI_PROFIL, cpTextForTp, faseOfTingkat, hasText, inferTingkat, matchDimensi, parseAlokasi } from './curriculum';
 import { createEmptyDatabase } from '../data/defaults';
+import { normalizeK3Sessions } from './k3';
 import type { ATPItem, BackupCheck, CPAnalysis, LearningObjective, LearningOutcome, Subject, TeachingModule, WorkspaceDatabase } from '../types';
 
 export const DATA_COLLECTIONS = [
   'calendar', 'classes', 'students', 'subjects', 'cps', 'cpAnalyses', 'atps',
   'protas', 'promes', 'modules', 'jobsheets', 'journals', 'attendances',
-  'assessments', 'grades', 'followUps', 'tps',
+  'assessments', 'grades', 'followUps', 'tps', 'k3Sessions',
 ] as const;
 
 // Apakah database berisi data pengguna (bukan sekadar kerangka kosong)?
@@ -148,6 +149,7 @@ export const normalizeWorkspace = (raw: any): WorkspaceDatabase | null => {
   DATA_COLLECTIONS.forEach((k) => {
     if (!Array.isArray(merged[k])) merged[k] = [];
   });
+  merged.k3Sessions = normalizeK3Sessions(merged.k3Sessions);
   return cleanSpacesDeep(migrateTeachingModules(migrateLearningObjectives(merged))) as WorkspaceDatabase;
 };
 
@@ -170,6 +172,7 @@ export const COLLECTION_LABELS: Record<string, string> = {
   assessments: 'asesmen',
   grades: 'nilai',
   followUps: 'remedial/pengayaan',
+  k3Sessions: 'sesi checklist K3',
 };
 
 export const validateBackup = (raw: any): BackupCheck => {
@@ -210,6 +213,10 @@ export const validateBackup = (raw: any): BackupCheck => {
     if (noId) errors.push(`${noId} data pada "${k}" tidak memiliki id.`);
     if (dup) warnings.push(`${dup} id ganda pada "${k}".`);
   });
+  if (Array.isArray(raw.k3Sessions)) {
+    const badEntries = raw.k3Sessions.filter((x: any) => x && typeof x === 'object' && x.entries !== undefined && !Array.isArray(x.entries)).length;
+    if (badEntries) errors.push(`${badEntries} sesi checklist K3 memiliki isian "entries" yang bukan daftar.`);
+  }
   if (errors.length) return { ok: false, errors, warnings, summary: '', db: null };
 
   const db = normalizeWorkspace(raw);
@@ -223,6 +230,11 @@ export const validateBackup = (raw: any): BackupCheck => {
   const orphanGrades = (any.grades || []).filter((g: any) => !studentIds.has(g.studentId) || !assessmentIds.has(g.assessmentId)).length;
   if (orphanStudents) warnings.push(`${orphanStudents} peserta didik merujuk kelas yang tidak ada di file.`);
   if (orphanGrades) warnings.push(`${orphanGrades} nilai merujuk siswa atau asesmen yang tidak ada di file.`);
+  const k3Sessions: any[] = any.k3Sessions || [];
+  const orphanK3Class = k3Sessions.filter((x) => !classIds.has(x.classId)).length;
+  const orphanK3Student = k3Sessions.reduce((n, x) => n + x.entries.filter((e: any) => !studentIds.has(e.studentId)).length, 0);
+  if (orphanK3Class) warnings.push(`${orphanK3Class} sesi checklist K3 merujuk kelas yang tidak ada di file.`);
+  if (orphanK3Student) warnings.push(`${orphanK3Student} penilaian K3 merujuk peserta didik yang tidak ada di file.`);
 
   const parts = DATA_COLLECTIONS.filter((k) => Array.isArray(any[k]) && any[k].length > 0).map(
     (k) => `${any[k].length} ${COLLECTION_LABELS[k] || k}`

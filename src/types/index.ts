@@ -346,6 +346,38 @@ export interface FollowUpRecord {
   catatan: string;
 }
 
+// ---- Checklist K3 praktik bengkel: satu sesi = kelas + tanggal, berisi penilaian tiap peserta didik ----
+export type K3ItemKey =
+  | 'wearpack'
+  | 'sepatu'
+  | 'apd'
+  | 'rambutAksesori'
+  | 'areaKerja'
+  | 'sopAlat'
+  | 'limbah'
+  | 'ventilasi';
+
+export type K3Status = 'sesuai' | 'tidak' | 'na';
+export type K3Severity = 'Ringan' | 'Sedang' | 'Berat';
+
+export interface K3Entry {
+  studentId: string;
+  items: Partial<Record<K3ItemKey, K3Status>>; // butir yang belum dinilai tidak ada di sini
+  temuan: string; // catatan temuan keselamatan (bebas)
+  keparahan: '' | K3Severity; // hanya bermakna bila ada temuan
+}
+
+export interface K3Session {
+  id: string;
+  tanggal: string; // YYYY-MM-DD (Asia/Jakarta)
+  classId: string;
+  jobsheetId: string; // opsional ('' = tidak dikaitkan)
+  assessmentId: string; // opsional ('' = tidak dikaitkan)
+  catatan: string; // catatan sesi
+  entries: K3Entry[];
+  updatedAt: string; // ISO 8601
+}
+
 export interface WorkspaceDatabase {
   teacher: TeacherProfile;
   calendar: CalendarEvent[];
@@ -365,6 +397,7 @@ export interface WorkspaceDatabase {
   assessments: Assessment[];
   grades: GradeRecord[];
   followUps: FollowUpRecord[];
+  k3Sessions: K3Session[];
   lastUpdated: string;
   isDemoData?: boolean;
 }
@@ -444,6 +477,7 @@ export type PageId =
   | 'jobsheet'
   | 'jurnal'
   | 'presensi'
+  | 'k3'
   | 'asesmen'
   | 'analisis_hasil'
   | 'remedial'

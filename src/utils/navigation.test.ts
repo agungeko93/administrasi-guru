@@ -60,8 +60,12 @@ describe('pageFromHash', () => {
     expect(pageFromHash('#/tidak_ada')).toBe(DEFAULT_PAGE);
     expect(pageFromHash('#/<script>')).toBe(DEFAULT_PAGE);
   });
+  it('id halaman yang memuat angka (k3) dikenali', () => {
+    expect(pageFromHash('#/k3')).toBe('k3');
+    expect(pageFromHash('k3')).toBe('dashboard'); // tanpa # tetap dianggap tidak valid
+  });
   it('setiap halaman dapat dibolak-balik antara hash dan id', () => {
-    expect(PAGE_IDS).toHaveLength(20);
+    expect(PAGE_IDS).toHaveLength(21);
     PAGE_IDS.forEach((id) => expect(pageFromHash(hashForPage(id))).toBe(id));
   });
 });

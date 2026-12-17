@@ -396,6 +396,7 @@ export const createDemoDatabase = (): WorkspaceDatabase => {
       { id: 'grd-9', assessmentId: asm2, studentId: 'std-04', nilai: 90, catatan: '' },
       { id: 'grd-10', assessmentId: asm2, studentId: 'std-05', nilai: 76, catatan: '' },
     ],
+    k3Sessions: [],
     followUps: [
       {
         id: 'fu-01',

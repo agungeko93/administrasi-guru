@@ -14,9 +14,12 @@ export const APPS_SCRIPT_CODE_BUNDLE = `/**
  *  - Menu "MotoTeach" di Spreadsheet untuk mengatur email & kata sandi admin.
  *
  * Fitur sinkronisasi (versi, deteksi konflik, snapshot terpecah) dari v2 tidak berubah.
+ *
+ * v3.2.0: koleksi k3Sessions (checklist K3 praktik) ikut dihitung sebagai data dan dicerminkan
+ *         ke sheet K3Sessions. Data tetap tersimpan utuh di RawSnapshot.
  */
 
-const API_VERSION = '3.1.0';
+const API_VERSION = '3.2.0';
 const TZ = 'Asia/Jakarta';
 const CHUNK_SIZE = 40000;
 const SNAP_KEY = 'PRIMARY_WORKSPACE';
@@ -38,7 +41,7 @@ const SHEET_NAMES = [
   'CPAnalysis', 'LearningObjectives', 'ATP', 'PROTA',
   'PROMES', 'TeachingModules', 'Jobsheets', 'TeachingJournal',
   'Attendance', 'Assessments', 'AssessmentItems', 'Grades',
-  'Remedial', 'Enrichment', 'ActivityLogs', 'RawSnapshot', 'RawSnapshotPrev'
+  'Remedial', 'Enrichment', 'K3Sessions', 'ActivityLogs', 'RawSnapshot', 'RawSnapshotPrev'
 ];
 
 // [nama sheet, kunci koleksi pada payload]
@@ -47,14 +50,14 @@ const MIRRORS = [
   ['LearningOutcomes', 'cps'], ['ATP', 'atps'], ['TeachingModules', 'modules'],
   ['Jobsheets', 'jobsheets'], ['TeachingJournal', 'journals'],
   ['Attendance', 'attendances'], ['Assessments', 'assessments'], ['Grades', 'grades'],
-  ['LearningObjectives', 'tps']
+  ['LearningObjectives', 'tps'], ['K3Sessions', 'k3Sessions']
 ];
 
 // Koleksi yang dipakai untuk menentukan "payload berisi data atau kosong"
 const CONTENT_KEYS = [
   'calendar', 'classes', 'students', 'subjects', 'cps', 'cpAnalyses', 'atps',
   'protas', 'promes', 'modules', 'jobsheets', 'journals', 'attendances',
-  'assessments', 'grades', 'followUps', 'tps'
+  'assessments', 'grades', 'followUps', 'tps', 'k3Sessions'
 ];
 
 /* ------------------------------------------------------------------ */

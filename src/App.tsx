@@ -9,6 +9,7 @@ import { AssessmentView } from './features/assessment/AssessmentView';
 import { FollowUpView } from './features/assessment/FollowUpView';
 import { LearningAnalysisView } from './features/assessment/LearningAnalysisView';
 import { AttendanceView } from './features/attendance/AttendanceView';
+import { K3ChecklistView } from './features/k3/K3ChecklistView';
 import { JobsheetView } from './features/lesson-plans/JobsheetView';
 import { TeachingModuleView } from './features/lesson-plans/TeachingModuleView';
 import { JournalView } from './features/teaching-journal/JournalView';
@@ -36,11 +37,12 @@ import { DEFAULT_SETTINGS, createEmptyDatabase } from './data/defaults';
 import { createDemoDatabase } from './data/demoData';
 import { usageText } from './utils/format';
 import { uid } from './utils/id';
+import { upsertK3Session } from './utils/k3';
 import { kktpPresetFor } from './utils/kktp';
 import { downloadDatabaseFile, loadLocalDatabase, readStoredFlag, readStoredNumber, readUrlOverride, writeStored } from './utils/storage';
 import type { AppSettings, CloudResponse, ConfirmState, LocalLoadResult, PageId, ToastMessage, WorkspaceDatabase } from './types';
 import { cleanSpacesDeep, hasUserData, normalizeWorkspace, sameContent } from './utils/workspace';
-import { LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen, Target, FileSearch, GitCommitHorizontal, CalendarRange, CalendarDays, FileText, Wrench, BookMarked, ClipboardCheck, Award, BarChart3, HeartHandshake, Settings, HelpCircle, Menu, X, ChevronLeft, ChevronRight, Sun, Moon, Cloud, Database, AlertTriangle, CheckCircle2, Info, Printer, LogOut, KeyRound, ListChecks, ChevronDown } from 'lucide-react';
+import { LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen, Target, FileSearch, GitCommitHorizontal, CalendarRange, CalendarDays, FileText, Wrench, BookMarked, ClipboardCheck, Award, BarChart3, HeartHandshake, Settings, HelpCircle, Menu, X, ChevronLeft, ChevronRight, Sun, Moon, Cloud, Database, AlertTriangle, CheckCircle2, Info, Printer, LogOut, KeyRound, ListChecks, ChevronDown, ShieldCheck } from 'lucide-react';
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => readAuthSession() !== null);
@@ -648,6 +650,7 @@ export default function App() {
         { id: 'jobsheet', label: 'Jobsheet & Bahan Ajar TSM', icon: <Wrench size={18} />, badge: db.jobsheets.length },
         { id: 'jurnal', label: 'Jurnal Mengajar', icon: <BookMarked size={18} />, badge: db.journals.length },
         { id: 'presensi', label: 'Presensi & Rekap', icon: <ClipboardCheck size={18} /> },
+        { id: 'k3', label: 'Checklist K3 Praktik', icon: <ShieldCheck size={18} />, badge: db.k3Sessions.length },
       ],
     },
     {
@@ -764,6 +767,7 @@ export default function App() {
                 [db.assessments.filter((a) => a.classId === id).length, 'asesmen'],
                 [db.attendances.filter((a) => a.classId === id).length, 'catatan presensi'],
                 [db.modules.filter((m) => m.classId === id).length, 'perencanaan pembelajaran'],
+                [db.k3Sessions.filter((k) => k.classId === id).length, 'sesi checklist K3'],
               ]);
               if (history) {
                 showToast('error', `Kelas "${cls?.namaKelas || ''}" tidak dapat dihapus karena masih dipakai: ${history}. Hapus atau pindahkan data tersebut dulu agar riwayat tidak hilang.`);
@@ -774,10 +778,11 @@ export default function App() {
                 (st) =>
                   db.grades.some((g) => g.studentId === st.id) ||
                   db.attendances.some((a) => a.studentId === st.id) ||
-                  db.followUps.some((f) => f.studentId === st.id)
+                  db.followUps.some((f) => f.studentId === st.id) ||
+                  db.k3Sessions.some((k) => k.entries.some((e) => e.studentId === st.id))
               ).length;
               if (withHistory > 0) {
-                showToast('error', `Kelas "${cls?.namaKelas || ''}" tidak dapat dihapus: ${withHistory} peserta didik di dalamnya sudah punya nilai, presensi, atau tindak lanjut. Pindahkan atau nonaktifkan mereka dulu.`);
+                showToast('error', `Kelas "${cls?.namaKelas || ''}" tidak dapat dihapus: ${withHistory} peserta didik di dalamnya sudah punya nilai, presensi, checklist K3, atau tindak lanjut. Pindahkan atau nonaktifkan mereka dulu.`);
                 return;
               }
               if (studs.length > 0) {
@@ -813,6 +818,7 @@ export default function App() {
                 [db.grades.filter((g) => g.studentId === id).length, 'nilai'],
                 [db.attendances.filter((a) => a.studentId === id).length, 'catatan presensi'],
                 [db.followUps.filter((f) => f.studentId === id).length, 'program remedial/pengayaan'],
+                [db.k3Sessions.filter((k) => k.entries.some((e) => e.studentId === id)).length, 'sesi checklist K3'],
               ]);
               if (used) {
                 showToast('error', `${st?.namaLengkap || 'Peserta didik'} tidak dapat dihapus karena punya ${used}. Gunakan tombol Nonaktifkan agar riwayat tetap terjaga.`);
@@ -1162,6 +1168,29 @@ export default function App() {
                 );
                 return { ...p, attendances: [...filtered, ...records] };
               }, `Presensi tanggal ${tanggal} berhasil disimpan & disinkronkan ke Google Sheets!`)
+            }
+          />
+        );
+      case 'k3':
+        return (
+          <K3ChecklistView
+            sessions={db.k3Sessions}
+            classes={db.classes}
+            students={db.students}
+            jobsheets={db.jobsheets}
+            assessments={db.assessments}
+            dark={dark}
+            onOpenPrint={(title, content) => setPrintPreview({ open: true, title, content })}
+            onSave={(session) =>
+              updateDatabase(
+                (p) => ({ ...p, k3Sessions: upsertK3Session(p.k3Sessions, session) }),
+                `Checklist K3 tanggal ${session.tanggal} berhasil disimpan`
+              )
+            }
+            onDelete={(id) =>
+              askConfirm('Hapus Sesi K3?', 'Seluruh penilaian dan temuan K3 pada sesi ini akan dihapus.', () =>
+                updateDatabase((p) => ({ ...p, k3Sessions: p.k3Sessions.filter((k) => k.id !== id) }), 'Sesi K3 dihapus')
+              )
             }
           />
         );

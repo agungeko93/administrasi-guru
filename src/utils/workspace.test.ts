@@ -145,3 +145,55 @@ describe('validateBackup (sebelum restore)', () => {
     expect(r.warnings.join(' ')).toContain('peserta didik merujuk kelas yang tidak ada');
   });
 });
+
+describe('checklist K3 pada database', () => {
+  const sesi = (over: any = {}) => ({
+    id: 'k3-1', tanggal: '2026-08-10', classId: 'cls-xi-tsm-1', jobsheetId: '', assessmentId: '', catatan: '', updatedAt: '',
+    entries: [{ studentId: 'std-01', items: { wearpack: 'sesuai', sepatu: 'tidak' }, temuan: 'tanpa sepatu', keparahan: 'Berat' }],
+    ...over,
+  });
+
+  it('database lama tanpa k3Sessions dimuat sebagai daftar kosong', () => {
+    const lama: any = clone(createDemoDatabase());
+    delete lama.k3Sessions;
+    expect(normalizeWorkspace(lama)?.k3Sessions).toEqual([]);
+  });
+
+  it('k3Sessions termasuk koleksi data: hasUserData benar bila hanya itu yang terisi', () => {
+    expect(DATA_COLLECTIONS).toContain('k3Sessions');
+    const db = createEmptyDatabase();
+    expect(hasUserData(db)).toBe(false);
+    expect(hasUserData({ ...db, k3Sessions: [sesi()] as any })).toBe(true);
+  });
+
+  it('normalisasi memperbaiki data rusak dan sameContent tetap stabil', () => {
+    const a: any = { ...clone(createDemoDatabase()), k3Sessions: [sesi({ entries: [{ studentId: 'std-01', items: { wearpack: 'sesuai', asing: 'sesuai' }, temuan: '', keparahan: 'Berat' }, 'rusak'] })] };
+    const n = normalizeWorkspace(a);
+    expect(n?.k3Sessions[0].entries).toEqual([{ studentId: 'std-01', items: { wearpack: 'sesuai' }, temuan: '', keparahan: '' }]);
+    expect(sameContent(n as any, normalizeWorkspace(clone(n)) as any)).toBe(true);
+  });
+
+  it('validateBackup: sesi K3 sah diterima dan masuk ringkasan', () => {
+    const raw: any = { ...clone(createDemoDatabase()), k3Sessions: [sesi()] };
+    const r = validateBackup(raw);
+    expect(r.ok).toBe(true);
+    expect(r.summary).toContain('1 sesi checklist K3');
+    expect(r.warnings.filter((w) => w.includes('K3'))).toEqual([]);
+  });
+
+  it('validateBackup: menolak entries yang bukan daftar dan sesi tanpa id', () => {
+    expect(validateBackup({ ...clone(createDemoDatabase()), k3Sessions: [sesi({ entries: 'rusak' })] }).ok).toBe(false);
+    expect(validateBackup({ ...clone(createDemoDatabase()), k3Sessions: [sesi({ id: '' })] }).ok).toBe(false);
+  });
+
+  it('validateBackup: memperingatkan rujukan kelas dan peserta didik yang tidak ada', () => {
+    const raw: any = {
+      ...clone(createDemoDatabase()),
+      k3Sessions: [sesi({ classId: 'kelas-hilang', entries: [{ studentId: 'siswa-hilang', items: {}, temuan: 'x', keparahan: 'Ringan' }] })],
+    };
+    const r = validateBackup(raw);
+    expect(r.ok).toBe(true);
+    expect(r.warnings.some((w) => w.includes('sesi checklist K3 merujuk kelas'))).toBe(true);
+    expect(r.warnings.some((w) => w.includes('penilaian K3 merujuk peserta didik'))).toBe(true);
+  });
+});

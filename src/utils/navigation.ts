@@ -18,6 +18,7 @@ const PAGE_ID_MAP: Record<PageId, true> = {
   jobsheet: true,
   jurnal: true,
   presensi: true,
+  k3: true,
   asesmen: true,
   analisis_hasil: true,
   remedial: true,
@@ -30,7 +31,7 @@ export const DEFAULT_PAGE: PageId = 'dashboard';
 
 /** Membaca halaman dari hash alamat. Hash kosong atau tidak dikenal menjadi Dashboard. */
 export const pageFromHash = (hash: string): PageId => {
-  const m = /^#\/?([a-z_]+)/.exec(hash || '');
+  const m = /^#\/?([a-z0-9_]+)/.exec(hash || '');
   const id = m ? m[1] : '';
   return (PAGE_IDS as string[]).includes(id) ? (id as PageId) : DEFAULT_PAGE;
 };

@@ -54,6 +54,7 @@ export const createEmptyDatabase = (): WorkspaceDatabase => ({
   assessments: [],
   grades: [],
   followUps: [],
+  k3Sessions: [],
   lastUpdated: new Date().toISOString(),
   isDemoData: false,
 });
