@@ -65,7 +65,7 @@ describe('pageFromHash', () => {
     expect(pageFromHash('k3')).toBe('dashboard'); // tanpa # tetap dianggap tidak valid
   });
   it('setiap halaman dapat dibolak-balik antara hash dan id', () => {
-    expect(PAGE_IDS).toHaveLength(22);
+    expect(PAGE_IDS).toHaveLength(23);
     PAGE_IDS.forEach((id) => expect(pageFromHash(hashForPage(id))).toBe(id));
   });
 });

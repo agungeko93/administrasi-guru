@@ -22,6 +22,7 @@ const PAGE_ID_MAP: Record<PageId, true> = {
   logbook: true,
   asesmen: true,
   analisis_hasil: true,
+  rekap_kompetensi: true,
   remedial: true,
   pengaturan: true,
   panduan: true,

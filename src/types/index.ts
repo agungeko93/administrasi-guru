@@ -502,6 +502,7 @@ export type PageId =
   | 'logbook'
   | 'asesmen'
   | 'analisis_hasil'
+  | 'rekap_kompetensi'
   | 'remedial'
   | 'pengaturan'
   | 'panduan';

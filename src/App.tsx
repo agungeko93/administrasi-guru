@@ -11,6 +11,7 @@ import { LearningAnalysisView } from './features/assessment/LearningAnalysisView
 import { AttendanceView } from './features/attendance/AttendanceView';
 import { K3ChecklistView } from './features/k3/K3ChecklistView';
 import { LogbookView } from './features/logbook/LogbookView';
+import { CompetencyRecapView } from './features/competency/CompetencyRecapView';
 import { JobsheetView } from './features/lesson-plans/JobsheetView';
 import { TeachingModuleView } from './features/lesson-plans/TeachingModuleView';
 import { JournalView } from './features/teaching-journal/JournalView';
@@ -44,7 +45,7 @@ import { kktpPresetFor } from './utils/kktp';
 import { downloadDatabaseFile, loadLocalDatabase, readStoredFlag, readStoredNumber, readUrlOverride, writeStored } from './utils/storage';
 import type { AppSettings, CloudResponse, ConfirmState, LocalLoadResult, PageId, ToastMessage, WorkspaceDatabase } from './types';
 import { cleanSpacesDeep, hasUserData, normalizeWorkspace, sameContent } from './utils/workspace';
-import { LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen, Target, FileSearch, GitCommitHorizontal, CalendarRange, CalendarDays, FileText, Wrench, BookMarked, ClipboardCheck, Award, BarChart3, HeartHandshake, Settings, HelpCircle, Menu, X, ChevronLeft, ChevronRight, Sun, Moon, Cloud, Database, AlertTriangle, CheckCircle2, Info, Printer, LogOut, KeyRound, ListChecks, ChevronDown, ShieldCheck, NotebookPen } from 'lucide-react';
+import { LayoutDashboard, UserCheck, Calendar as CalendarIcon, Users, BookOpen, Target, FileSearch, GitCommitHorizontal, CalendarRange, CalendarDays, FileText, Wrench, BookMarked, ClipboardCheck, Award, BarChart3, HeartHandshake, Settings, HelpCircle, Menu, X, ChevronLeft, ChevronRight, Sun, Moon, Cloud, Database, AlertTriangle, CheckCircle2, Info, Printer, LogOut, KeyRound, ListChecks, ChevronDown, ShieldCheck, NotebookPen, TrendingUp } from 'lucide-react';
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => readAuthSession() !== null);
@@ -661,6 +662,7 @@ export default function App() {
       items: [
         { id: 'asesmen', label: 'Asesmen & Penilaian', icon: <Award size={18} />, badge: db.assessments.length },
         { id: 'analisis_hasil', label: 'Analisis Hasil Belajar', icon: <BarChart3 size={18} /> },
+        { id: 'rekap_kompetensi', label: 'Rekap Kompetensi', icon: <TrendingUp size={18} /> },
         { id: 'remedial', label: 'Remedial & Pengayaan', icon: <HeartHandshake size={18} /> },
       ],
     },
@@ -1260,6 +1262,24 @@ export default function App() {
                 )
               )
             }
+          />
+        );
+      case 'rekap_kompetensi':
+        return (
+          <CompetencyRecapView
+            classes={db.classes}
+            students={db.students}
+            assessments={db.assessments}
+            grades={db.grades}
+            atps={db.atps}
+            subjects={db.subjects}
+            k3Sessions={db.k3Sessions}
+            logbookEntries={db.logbookEntries}
+            followUps={db.followUps}
+            defaultKktp={settings.kktpDefault}
+            dark={dark}
+            onNavigate={setActivePage}
+            onOpenPrint={(title, content) => setPrintPreview({ open: true, title, content })}
           />
         );
       case 'analisis_hasil':
